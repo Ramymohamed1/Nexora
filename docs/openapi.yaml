@@ -2,12 +2,44 @@ openapi: 3.1.0
 info:
   title: Nexora Adaptive Learning Platform API
   version: 1.0.0
-  description: 'API specification aligned '
+  description: |-
+    REST API of the Nexora learning platform (students aged 10-18, parents, admins). Aligned with the agreed ERD, class diagram and PostgreSQL schema.
+
+    Conventions: every success response is `{ success: true, data, meta? }`; every error is `{ success: false, message, code, details? }`. Timestamps are ISO-8601 UTC. Lists support `page` and `limit`.
+
+    Student registration: username + birth_date + parent_email. The link code is emailed to the parent, who approves it; the student then enters the code and confirms. Unlinked student accounts are deleted after one week. A student can have at most 2 linked parents.
 servers:
   - url: http://localhost:3000/api/v1
     description: Local Development
 security:
   - bearerAuth: []
+tags:
+  - name: System
+    description: Health and service status
+  - name: Auth
+    description: Registration, login, tokens, password reset, language
+  - name: Parent Linking
+    description: Link code flow between a student and up to 2 parents
+  - name: Student
+    description: Student profile and progress
+  - name: Mastery
+    description: Skill mastery estimates and learning gaps
+  - name: Achievements
+    description: Achievement catalogue and earned achievements
+  - name: Assessments
+    description: Diagnostic sessions and skill challenges
+  - name: Activities
+    description: Activities, attempts and hints
+  - name: Recommendations
+    description: Adaptive recommendations
+  - name: Curriculum
+    description: Domains, competencies, skills and lessons
+  - name: Parent
+    description: Parent profile and linked-student views
+  - name: Subscriptions & Privacy
+    description: Subscriptions and deletion requests
+  - name: Admin
+    description: Content, user and audit management
 components:
   securitySchemes:
     bearerAuth:
@@ -180,6 +212,35 @@ components:
         - accepted
         - declined
         - completed
+    ErrorCode:
+      type: string
+      enum:
+        - VALIDATION_ERROR
+        - UNAUTHORIZED
+        - FORBIDDEN
+        - NOT_FOUND
+        - INVALID_CREDENTIALS
+        - ACCOUNT_SUSPENDED
+        - ACCOUNT_PENDING_PARENT_LINK
+        - USERNAME_TAKEN
+        - EMAIL_TAKEN
+        - AGE_OUT_OF_RANGE
+        - CODE_INVALID
+        - CODE_EXPIRED
+        - CODE_NOT_APPROVED
+        - CODE_ATTEMPTS_EXCEEDED
+        - PARENT_LIMIT_REACHED
+        - LINK_ALREADY_EXISTS
+        - NOT_LINKED
+        - HINTS_NOT_ALLOWED
+        - NO_MORE_HINTS
+        - ATTEMPT_ALREADY_SUBMITTED
+        - PREREQUISITES_NOT_MET
+        - PREMIUM_REQUIRED
+        - SUBSCRIPTION_ALREADY_ACTIVE
+        - PREREQUISITE_CYCLE
+        - LESSON_NOT_PUBLISHABLE
+        - RATE_LIMITED
     Error:
       type: object
       properties:
@@ -189,7 +250,7 @@ components:
         message:
           type: string
         code:
-          type: string
+          $ref: '#/components/schemas/ErrorCode'
         details:
           type: array
           items:
@@ -206,6 +267,23 @@ components:
         - success
         - message
         - code
+    PageMeta:
+      type: object
+      properties:
+        page:
+          type: integer
+          minimum: 1
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+      required:
+        - page
+        - limit
+        - total
     User:
       type: object
       properties:
@@ -260,7 +338,7 @@ components:
         password:
           type: string
           minLength: 8
-          maxLength: 255
+          maxLength: 72
         display_name:
           type: string
           maxLength: 100
@@ -268,10 +346,10 @@ components:
           type: string
           format: date
           description: YYYY-MM-DD
-        guardian_email:
+        parent_email:
           type: string
           format: email
-          description: Required when student is under 13
+          description: Parent's email (stored lowercase). The link code and the website link are sent to it automatically.
         preferred_language:
           $ref: '#/components/schemas/PreferredLanguage'
       required:
@@ -280,6 +358,8 @@ components:
         - password
         - display_name
         - birth_date
+        - parent_email
+      description: Student age computed from birth_date must be between 10 and 18, otherwise 422 AGE_OUT_OF_RANGE.
     RegisterParentRequest:
       type: object
       properties:
@@ -296,7 +376,7 @@ components:
         password:
           type: string
           minLength: 8
-          maxLength: 255
+          maxLength: 72
         display_name:
           type: string
           maxLength: 100
@@ -325,7 +405,7 @@ components:
       properties:
         identifier:
           type: string
-          description: Username or email
+          description: 'Students: username. Parents/admins: username or email.'
         password:
           type: string
       required:
@@ -342,13 +422,9 @@ components:
       type: object
       properties:
         accessToken:
-          type:
-            - string
-            - 'null'
+          type: string
         refreshToken:
-          type:
-            - string
-            - 'null'
+          type: string
         user:
           $ref: '#/components/schemas/User'
       required:
@@ -358,25 +434,24 @@ components:
     PasswordResetRequest:
       type: object
       properties:
-        email:
+        username:
           type: string
-          format: email
+          description: For students the code is sent to the parent's email; for parents/admins to their own email.
       required:
-        - email
+        - username
     PasswordResetConfirm:
       type: object
       properties:
-        email:
+        username:
           type: string
-          format: email
         code:
           type: string
         newPassword:
           type: string
           minLength: 8
-          maxLength: 255
+          maxLength: 72
       required:
-        - email
+        - username
         - code
         - newPassword
     UpdateLanguageRequest:
@@ -476,25 +551,38 @@ components:
         - user_id
         - display_name
         - phone
-    GenerateLinkCodeRequest:
+    UpdateParentProfileRequest:
+      type: object
+      properties:
+        display_name:
+          type: string
+          maxLength: 100
+        phone:
+          type:
+            - string
+            - 'null'
+          maxLength: 30
+    ResetChildPasswordRequest:
+      type: object
+      properties:
+        new_password:
+          type: string
+          minLength: 8
+          maxLength: 72
+      required:
+        - new_password
+    ParentLinkInvitationRequest:
       type: object
       properties:
         parent_email:
           type: string
           format: email
+          description: Parent email (lowercase). Replaces any open code for the same email.
       required:
         - parent_email
-    LinkCodeResponse:
+    ParentLinkInvitation:
       type: object
       properties:
-        id:
-          type: integer
-          format: int32
-          minimum: 1
-          example: 1
-        code:
-          type: string
-          description: Valid 15 minutes, single-use
         parent_email:
           type: string
           format: email
@@ -507,18 +595,30 @@ components:
           format: date-time
           description: ISO-8601 UTC timestamp
       required:
-        - id
-        - code
         - parent_email
         - expires_at
         - created_at
-    SubmitLinkCodeRequest:
+      description: The code itself is never returned; it is only emailed to the parent.
+    ApproveLinkCodeRequest:
       type: object
       properties:
         code:
           type: string
+          description: Code received by email
       required:
         - code
+    ConfirmLinkCodeRequest:
+      type: object
+      properties:
+        code:
+          type: string
+          description: Code the parent shared with the student
+        confirm:
+          type: boolean
+          description: true = student confirms (yes) and the link becomes active; false = reject
+      required:
+        - code
+        - confirm
     ParentStudentLink:
       type: object
       properties:
@@ -583,32 +683,6 @@ components:
         - confirmed_at
         - revoked_at
         - revoked_by
-    RespondLinkRequest:
-      type: object
-      properties:
-        action:
-          type: string
-          enum:
-            - approve
-            - reject
-      required:
-        - action
-    GuardianConsentRequest:
-      type: object
-      properties:
-        student_id:
-          type: integer
-          format: int32
-          minimum: 1
-          example: 1
-        decision:
-          type: string
-          enum:
-            - granted
-            - refused
-      required:
-        - student_id
-        - decision
     Subscription:
       type: object
       properties:
@@ -1034,6 +1108,71 @@ components:
         - hint_order
         - hint_text_ar
         - hint_text_en
+    StudentActivity:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        lesson_id:
+          type:
+            - integer
+            - 'null'
+          format: int32
+          minimum: 1
+          example: 1
+        skill_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        type:
+          $ref: '#/components/schemas/ActivityType'
+        question_set:
+          $ref: '#/components/schemas/QuestionSet'
+        simulation_template:
+          type:
+            - string
+            - 'null'
+          maxLength: 10
+        variant_number:
+          type: integer
+          minimum: 1
+        difficulty:
+          anyOf:
+            - $ref: '#/components/schemas/ActivityDifficulty'
+            - type: 'null'
+        title_ar:
+          type:
+            - string
+            - 'null'
+        title_en:
+          type:
+            - string
+            - 'null'
+        is_published:
+          type: boolean
+        payload_json:
+          type:
+            - object
+            - 'null'
+          additionalProperties: true
+          description: Question text, options and media only. The answer key is NEVER included.
+      required:
+        - id
+        - lesson_id
+        - skill_id
+        - type
+        - question_set
+        - simulation_template
+        - variant_number
+        - difficulty
+        - title_ar
+        - title_en
+        - is_published
+        - payload_json
     Activity:
       type: object
       properties:
@@ -1085,6 +1224,7 @@ components:
             - object
             - 'null'
           additionalProperties: true
+          description: Full payload including the answer key (admin only).
       required:
         - id
         - lesson_id
@@ -1098,6 +1238,32 @@ components:
         - title_en
         - is_published
         - payload_json
+    Misconception:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        skill_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        code:
+          type: string
+          maxLength: 50
+        description_ar:
+          type: string
+        description_en:
+          type: string
+      required:
+        - id
+        - skill_id
+        - code
+        - description_ar
+        - description_en
     DiagnosticSession:
       type: object
       properties:
@@ -1145,19 +1311,20 @@ components:
         - result_json
         - started_at
         - completed_at
-    SubmitDiagnosticRequest:
+    StartDiagnosticRequest:
       type: object
       properties:
         form:
           type: string
           maxLength: 20
+          description: Test form (e.g. T1/T2). Chosen by the server when omitted.
+    SaveDiagnosticAnswersRequest:
+      type: object
+      properties:
         answers_json:
           type: object
           additionalProperties: true
-        complete:
-          type: boolean
       required:
-        - form
         - answers_json
     Attempt:
       type: object
@@ -1237,7 +1404,7 @@ components:
         - new_mastery
         - student_answer
         - created_at
-    CreateAttemptRequest:
+    StartAttemptRequest:
       type: object
       properties:
         activity_id:
@@ -1245,6 +1412,11 @@ components:
           format: int32
           minimum: 1
           example: 1
+      required:
+        - activity_id
+    SubmitAttemptRequest:
+      type: object
+      properties:
         student_answer:
           type: object
           additionalProperties: true
@@ -1259,22 +1431,15 @@ components:
           minimum: 0
           maximum: 1
       required:
-        - activity_id
         - student_answer
     RequestHintRequest:
       type: object
       properties:
-        attempt_id:
-          type: integer
-          format: int64
-          minimum: 1
-          example: 101
         hint_order:
           type: integer
           minimum: 1
           maximum: 3
-      required:
-        - attempt_id
+          description: Defaults to the next unopened hint
     SkillMastery:
       type: object
       properties:
@@ -1674,6 +1839,31 @@ components:
         - domain_id
         - repeat_no
         - awarded_at
+    AttemptResult:
+      type: object
+      properties:
+        attempt:
+          $ref: '#/components/schemas/Attempt'
+        skill_mastery:
+          $ref: '#/components/schemas/SkillMastery'
+        detected_misconceptions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Misconception'
+        achievements_awarded:
+          type: array
+          items:
+            $ref: '#/components/schemas/StudentAchievement'
+        next_recommendation:
+          anyOf:
+            - $ref: '#/components/schemas/Recommendation'
+            - type: 'null'
+      required:
+        - attempt
+        - skill_mastery
+        - detected_misconceptions
+        - achievements_awarded
+        - next_recommendation
     AdminUpdateUserRequest:
       type: object
       properties:
@@ -1681,6 +1871,40 @@ components:
           $ref: '#/components/schemas/UserRole'
         account_status:
           $ref: '#/components/schemas/AccountStatus'
+    UpsertDomainRequest:
+      type: object
+      properties:
+        code:
+          type: string
+          maxLength: 50
+        title_ar:
+          type: string
+        title_en:
+          type: string
+        order_index:
+          type: integer
+      required:
+        - code
+        - title_ar
+        - title_en
+    UpsertCompetencyRequest:
+      type: object
+      properties:
+        domain_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        title_ar:
+          type: string
+        title_en:
+          type: string
+        order_index:
+          type: integer
+      required:
+        - domain_id
+        - title_ar
+        - title_en
     UpsertSkillRequest:
       type: object
       properties:
@@ -1841,6 +2065,7 @@ components:
         simulation_template:
           type: string
           maxLength: 10
+          description: Required when type = simulation
         variant_number:
           type: integer
           minimum: 1
@@ -1863,6 +2088,96 @@ components:
         - skill_id
         - type
         - question_set
+      description: lesson_id may be null only when question_set is diagnostic or challenge.
+    UpsertHintsRequest:
+      type: object
+      properties:
+        hints:
+          type: array
+          maxItems: 3
+          items:
+            type: object
+            properties:
+              hint_order:
+                type: integer
+                minimum: 1
+                maximum: 3
+              hint_text_ar:
+                type: string
+              hint_text_en:
+                type: string
+            required:
+              - hint_order
+              - hint_text_ar
+              - hint_text_en
+      required:
+        - hints
+    UpsertMisconceptionRequest:
+      type: object
+      properties:
+        skill_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        code:
+          type: string
+          maxLength: 50
+        description_ar:
+          type: string
+        description_en:
+          type: string
+      required:
+        - skill_id
+        - code
+        - description_ar
+        - description_en
+    SetActivityMisconceptionsRequest:
+      type: object
+      properties:
+        mappings:
+          type: array
+          items:
+            type: object
+            properties:
+              misconception_id:
+                type: integer
+                format: int32
+                minimum: 1
+                example: 1
+              trigger_ref:
+                type: string
+                maxLength: 100
+                description: Wrong option or action id
+            required:
+              - misconception_id
+              - trigger_ref
+      required:
+        - mappings
+    UpsertAchievementRequest:
+      type: object
+      properties:
+        code:
+          type: string
+          maxLength: 50
+        title_ar:
+          type: string
+        title_en:
+          type: string
+        description_ar:
+          type:
+            - string
+            - 'null'
+        description_en:
+          type:
+            - string
+            - 'null'
+        is_repeatable:
+          type: boolean
+      required:
+        - code
+        - title_ar
+        - title_en
     AuditLog:
       type: object
       properties:
@@ -1916,6 +2231,7 @@ paths:
       tags:
         - System
       summary: Health check
+      operationId: getHealth
       responses:
         '200':
           description: Success
@@ -1938,42 +2254,41 @@ paths:
                 required:
                   - success
                   - data
-        '400':
-          description: Validation or business rule error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Not Found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
       security: []
   /auth/register:
     post:
       tags:
         - Auth
-      summary: Register student or parent account
+      summary: Register a student or parent account
+      operationId: postAuthRegister
+      description: |-
+        Student: registers with username + birth_date + parent_email. The account is created as `pending_parent_link` with an `activation_deadline` (1 week). The system generates a link code and emails it, with the website link, to parent_email; the code is never returned to the student. Unlinked student accounts are deleted after the deadline.
+
+        Parent: creates a parent account (the email must match the address the code was sent to in order to approve a code).
       requestBody:
         required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/RegisterRequest'
+            examples:
+              student:
+                value:
+                  role: student
+                  username: omar.ali
+                  password: S3cure#Pass
+                  display_name: Omar
+                  birth_date: '2013-05-20'
+                  parent_email: parent@example.com
+                  preferred_language: ar
+              parent:
+                value:
+                  role: parent
+                  username: mona.parent
+                  email: parent@example.com
+                  password: S3cure#Pass
+                  display_name: Mona
+                  phone: '+201000000000'
       responses:
         '201':
           description: Success
@@ -1991,25 +2306,19 @@ paths:
                   - success
                   - data
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '401':
-          description: Unauthorized
+        '409':
+          description: USERNAME_TAKEN or EMAIL_TAKEN
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Not Found
+        '422':
+          description: AGE_OUT_OF_RANGE (student age must be 10-18)
           content:
             application/json:
               schema:
@@ -2019,7 +2328,9 @@ paths:
     post:
       tags:
         - Auth
-      summary: Log in with username/email and password
+      summary: Log in
+      operationId: postAuthLogin
+      description: Students log in with their username. A student in `pending_parent_link` can log in but is limited to the linking endpoints (assumption A2).
       requestBody:
         required: true
         content:
@@ -2043,25 +2354,25 @@ paths:
                   - success
                   - data
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: INVALID_CREDENTIALS
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
+          description: ACCOUNT_SUSPENDED
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '404':
-          description: Not Found
+        '429':
+          description: RATE_LIMITED
           content:
             application/json:
               schema:
@@ -2071,7 +2382,9 @@ paths:
     post:
       tags:
         - Auth
-      summary: Refresh access token
+      summary: Refresh the access token
+      operationId: postAuthRefresh
+      description: 'Assumption A1: refresh tokens are stateless JWTs (no refresh_token table in the schema).'
       requestBody:
         required: true
         content:
@@ -2095,25 +2408,13 @@ paths:
                   - success
                   - data
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Not Found
+          description: Refresh token invalid or expired
           content:
             application/json:
               schema:
@@ -2123,7 +2424,13 @@ paths:
     post:
       tags:
         - Auth
-      summary: Log out and revoke refresh session
+      summary: Log out
+      operationId: postAuthLogout
+      description: |-
+        Assumption A1: the client discards its tokens. Server-side revocation requires a refresh_token table.
+
+        Also available while the student is in pending_parent_link status.
+      x-allowed-while-pending: true
       requestBody:
         required: true
         content:
@@ -2134,25 +2441,13 @@ paths:
         '200':
           description: Success
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Not Found
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
@@ -2161,7 +2456,9 @@ paths:
     post:
       tags:
         - Auth
-      summary: Request password reset code
+      summary: Request a password reset code
+      operationId: postAuthPasswordResetRequest
+      description: Always returns 202, whether or not the username exists. For students the code goes to the parent email.
       requestBody:
         required: true
         content:
@@ -2172,25 +2469,13 @@ paths:
         '202':
           description: Success
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Not Found
+        '429':
+          description: RATE_LIMITED
           content:
             application/json:
               schema:
@@ -2200,7 +2485,8 @@ paths:
     post:
       tags:
         - Auth
-      summary: Confirm password reset code and set new password
+      summary: Confirm the reset code and set a new password
+      operationId: postAuthPasswordResetConfirm
       requestBody:
         required: true
         content:
@@ -2211,25 +2497,19 @@ paths:
         '200':
           description: Success
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '401':
-          description: Unauthorized
+        '410':
+          description: CODE_EXPIRED
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Not Found
+        '429':
+          description: CODE_ATTEMPTS_EXCEEDED
           content:
             application/json:
               schema:
@@ -2239,7 +2519,10 @@ paths:
     get:
       tags:
         - Auth
-      summary: Get current user and language preference
+      summary: Get the current user
+      operationId: getAuthMe
+      description: Also available while the student is in pending_parent_link status.
+      x-allowed-while-pending: true
       responses:
         '200':
           description: Success
@@ -2256,26 +2539,8 @@ paths:
                 required:
                   - success
                   - data
-        '400':
-          description: Validation or business rule error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Not Found
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
@@ -2285,6 +2550,9 @@ paths:
       tags:
         - Auth
       summary: Switch preferred language (ar/en)
+      operationId: patchAuthMeLanguage
+      description: Also available while the student is in pending_parent_link status.
+      x-allowed-while-pending: true
       requestBody:
         required: true
         content:
@@ -2308,25 +2576,345 @@ paths:
                   - success
                   - data
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /student/links:
+    get:
+      tags:
+        - Parent Linking
+      summary: List the student's parent links (pending, active, ...)
+      operationId: getStudentLinks
+      description: |-
+        Allowed roles: student.
+
+        Also available while the student is in pending_parent_link status.
+      x-roles:
+        - student
+      x-allowed-while-pending: true
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ParentStudentLink'
+                required:
+                  - success
+                  - data
+        '401':
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /student/link-codes/resend:
+    post:
+      tags:
+        - Parent Linking
+      summary: Send (or resend) a link code to a parent email
+      operationId: postStudentLinkCodesResend
+      description: |-
+        Also used to add a second parent, or to change a wrong email. Any open code for the same parent_email is replaced (replaced_at). A student can have at most 2 linked parents.
+
+        Allowed roles: student.
+
+        Also available while the student is in pending_parent_link status.
+      x-roles:
+        - student
+      x-allowed-while-pending: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ParentLinkInvitationRequest'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/ParentLinkInvitation'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: PARENT_LIMIT_REACHED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMITED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /parent/link-codes/approve:
+    post:
+      tags:
+        - Parent Linking
+      summary: Parent approves the link code received by email
+      operationId: postParentLinkCodesApprove
+      description: |-
+        Sets approved_at and parent_id on the code and creates a `pending` link. The parent must be registered with the same email the code was sent to.
+
+        Allowed roles: parent.
+      x-roles:
+        - parent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApproveLinkCodeRequest'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/ParentStudentLink'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Parent email does not match the code
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Not Found
+          description: CODE_INVALID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: PARENT_LIMIT_REACHED or LINK_ALREADY_EXISTS
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '410':
+          description: CODE_EXPIRED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: CODE_ATTEMPTS_EXCEEDED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /student/link-codes/confirm:
+    post:
+      tags:
+        - Parent Linking
+      summary: Student enters the code and confirms the link
+      operationId: postStudentLinkCodesConfirm
+      description: |-
+        confirm=true activates the link (confirmed_at) and the student account becomes `active`. confirm=false rejects it.
+
+        Allowed roles: student.
+
+        Also available while the student is in pending_parent_link status.
+      x-roles:
+        - student
+      x-allowed-while-pending: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfirmLinkCodeRequest'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/ParentStudentLink'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: CODE_INVALID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: CODE_NOT_APPROVED (the parent has not approved yet)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '410':
+          description: CODE_EXPIRED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: CODE_ATTEMPTS_EXCEEDED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /links/{linkId}/revoke:
+    post:
+      tags:
+        - Parent Linking
+      summary: Revoke a parent-student link
+      operationId: postLinksByLinkIdRevoke
+      description: |-
+        Records revoked_at and revoked_by (parent / student / admin). If one parent leaves, the other parent keeps access.
+
+        Allowed roles: student, parent, admin.
+
+        Also available while the student is in pending_parent_link status.
+      x-roles:
+        - student
+        - parent
+        - admin
+      x-allowed-while-pending: true
+      parameters:
+        - name: linkId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/ParentStudentLink'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found
           content:
             application/json:
               schema:
@@ -2335,7 +2923,14 @@ paths:
     get:
       tags:
         - Student
-      summary: Get student profile
+      summary: Get the student profile
+      operationId: getStudentProfile
+      description: |-
+        Allowed roles: student.
+
+        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+      x-roles:
+        - student
       responses:
         '200':
           description: Success
@@ -2352,26 +2947,14 @@ paths:
                 required:
                   - success
                   - data
-        '400':
-          description: Validation or business rule error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Not Found
+          description: Not allowed for this role or account status
           content:
             application/json:
               schema:
@@ -2379,7 +2962,14 @@ paths:
     patch:
       tags:
         - Student
-      summary: Update student profile and learning mode
+      summary: Update the student profile and learning mode
+      operationId: patchStudentProfile
+      description: |-
+        Allowed roles: student.
+
+        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+      x-roles:
+        - student
       requestBody:
         required: true
         content:
@@ -2403,25 +2993,19 @@ paths:
                   - success
                   - data
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Not Found
+          description: Not allowed for this role or account status
           content:
             application/json:
               schema:
@@ -2430,7 +3014,14 @@ paths:
     get:
       tags:
         - Student
-      summary: Get student lesson progress
+      summary: Get lesson progress
+      operationId: getStudentProgress
+      description: |-
+        Allowed roles: student.
+
+        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+      x-roles:
+        - student
       parameters:
         - name: domainId
           in: query
@@ -2457,6 +3048,21 @@ paths:
               - completed
               - in_progress
               - not_started
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
       responses:
         '200':
           description: Success
@@ -2472,29 +3078,26 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/LessonProgress'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
                 required:
                   - success
                   - data
+                  - meta
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Not Found
+          description: Not allowed for this role or account status
           content:
             application/json:
               schema:
@@ -2503,7 +3106,31 @@ paths:
     get:
       tags:
         - Mastery
-      summary: Get student skill mastery estimates
+      summary: Get skill mastery estimates
+      operationId: getStudentMastery
+      description: |-
+        Allowed roles: student.
+
+        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+      x-roles:
+        - student
+      parameters:
+        - name: skillId
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+        - name: domainId
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
       responses:
         '200':
           description: Success
@@ -2523,25 +3150,19 @@ paths:
                   - success
                   - data
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Not Found
+          description: Not allowed for this role or account status
           content:
             application/json:
               schema:
@@ -2550,7 +3171,20 @@ paths:
     get:
       tags:
         - Mastery
-      summary: Get student detected learning gaps
+      summary: Get detected learning gaps
+      operationId: getStudentGaps
+      description: |-
+        Allowed roles: student.
+
+        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+      x-roles:
+        - student
+      parameters:
+        - name: resolved
+          in: query
+          required: false
+          schema:
+            type: boolean
       responses:
         '200':
           description: Success
@@ -2570,25 +3204,19 @@ paths:
                   - success
                   - data
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Not Found
+          description: Not allowed for this role or account status
           content:
             application/json:
               schema:
@@ -2597,7 +3225,14 @@ paths:
     get:
       tags:
         - Achievements
-      summary: Get earned student achievements
+      summary: Get earned achievements
+      operationId: getStudentAchievements
+      description: |-
+        Allowed roles: student.
+
+        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+      x-roles:
+        - student
       responses:
         '200':
           description: Success
@@ -2616,35 +3251,32 @@ paths:
                 required:
                   - success
                   - data
-        '400':
-          description: Validation or business rule error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
+          description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '404':
-          description: Not Found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-  /diagnostics/current:
+  /achievements:
     get:
       tags:
-        - Assessments
-      summary: Get diagnostic assessment questions
+        - Achievements
+      summary: Achievement catalogue (earned and not yet earned)
+      operationId: getAchievements
+      description: |-
+        Allowed roles: student, parent, admin.
+
+        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+      x-roles:
+        - student
+        - parent
+        - admin
       responses:
         '200':
           description: Success
@@ -2659,30 +3291,73 @@ paths:
                   data:
                     type: array
                     items:
-                      $ref: '#/components/schemas/Activity'
+                      $ref: '#/components/schemas/Achievement'
                 required:
                   - success
                   - data
-        '400':
-          description: Validation or business rule error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
+          description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '404':
-          description: Not Found
+  /diagnostics/current:
+    get:
+      tags:
+        - Assessments
+      summary: Get the diagnostic questions for the student
+      operationId: getDiagnosticsCurrent
+      description: |-
+        Allowed roles: student.
+
+        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+      x-roles:
+        - student
+      parameters:
+        - name: form
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 20
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/StudentActivity'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
           content:
             application/json:
               schema:
@@ -2691,13 +3366,20 @@ paths:
     post:
       tags:
         - Assessments
-      summary: Submit or save diagnostic session
+      summary: Start a diagnostic session
+      operationId: postDiagnosticsSessions
+      description: |-
+        Allowed roles: student.
+
+        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+      x-roles:
+        - student
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/SubmitDiagnosticRequest'
+              $ref: '#/components/schemas/StartDiagnosticRequest'
       responses:
         '201':
           description: Success
@@ -2715,25 +3397,230 @@ paths:
                   - success
                   - data
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: A diagnostic session is already in progress
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /diagnostics/sessions/{sessionId}:
+    get:
+      tags:
+        - Assessments
+      summary: Get a diagnostic session
+      operationId: getDiagnosticsSessionsBySessionId
+      description: |-
+        Allowed roles: student.
+
+        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+      x-roles:
+        - student
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/DiagnosticSession'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Not Found
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    patch:
+      tags:
+        - Assessments
+      summary: Save answers of an in-progress session
+      operationId: patchDiagnosticsSessionsBySessionId
+      description: |-
+        Allowed roles: student.
+
+        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+      x-roles:
+        - student
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveDiagnosticAnswersRequest'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/DiagnosticSession'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Session is not in progress
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /diagnostics/sessions/{sessionId}/complete:
+    post:
+      tags:
+        - Assessments
+      summary: Complete the session and score it
+      operationId: postDiagnosticsSessionsBySessionIdComplete
+      description: |-
+        Fills result_json, sets diagnostic_completed, and triggers initial mastery and recommendations.
+
+        Allowed roles: student.
+
+        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+      x-roles:
+        - student
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/DiagnosticSession'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Session is not in progress
           content:
             application/json:
               schema:
@@ -2743,6 +3630,13 @@ paths:
       tags:
         - Activities
       summary: List activities by lesson, skill, or question set
+      operationId: getActivities
+      description: |-
+        Allowed roles: student.
+
+        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+      x-roles:
+        - student
       parameters:
         - name: lessonId
           in: query
@@ -2765,6 +3659,21 @@ paths:
           required: false
           schema:
             $ref: '#/components/schemas/QuestionSet'
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
       responses:
         '200':
           description: Success
@@ -2779,30 +3688,27 @@ paths:
                   data:
                     type: array
                     items:
-                      $ref: '#/components/schemas/Activity'
+                      $ref: '#/components/schemas/StudentActivity'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
                 required:
                   - success
                   - data
+                  - meta
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Not Found
+          description: PREMIUM_REQUIRED for premium lessons without an active subscription
           content:
             application/json:
               schema:
@@ -2812,6 +3718,13 @@ paths:
       tags:
         - Activities
       summary: Get activity details
+      operationId: getActivitiesByActivityId
+      description: |-
+        Allowed roles: student.
+
+        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+      x-roles:
+        - student
       parameters:
         - name: activityId
           in: path
@@ -2834,30 +3747,30 @@ paths:
                     type: boolean
                     const: true
                   data:
-                    $ref: '#/components/schemas/Activity'
+                    $ref: '#/components/schemas/StudentActivity'
                 required:
                   - success
                   - data
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
+          description: PREMIUM_REQUIRED for premium lessons without an active subscription
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Not Found
+          description: Resource not found
           content:
             application/json:
               schema:
@@ -2866,13 +3779,22 @@ paths:
     post:
       tags:
         - Activities
-      summary: Submit an activity/quiz/practice attempt
+      summary: Start an attempt on an activity
+      operationId: postAttempts
+      description: |-
+        Creates the attempt (is_correct = null) so hints can be opened before submitting.
+
+        Allowed roles: student.
+
+        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+      x-roles:
+        - student
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/CreateAttemptRequest'
+              $ref: '#/components/schemas/StartAttemptRequest'
       responses:
         '201':
           description: Success
@@ -2890,34 +3812,53 @@ paths:
                   - success
                   - data
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
+          description: PREMIUM_REQUIRED
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '404':
-          description: Not Found
+        '409':
+          description: PREREQUISITES_NOT_MET
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-  /attempts/hints:
+  /attempts/{attemptId}/hints:
     post:
       tags:
         - Activities
-      summary: Request graduated hint (not allowed for quiz/diagnostic/challenge)
+      summary: Open the next graduated hint
+      operationId: postAttemptsByAttemptIdHints
+      description: |-
+        Not allowed for quiz, diagnostic or challenge questions. At most 3 hints per activity.
+
+        Allowed roles: student.
+
+        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+      x-roles:
+        - student
+      parameters:
+        - name: attemptId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+            example: 101
       requestBody:
         required: true
         content:
@@ -2941,34 +3882,188 @@ paths:
                   - success
                   - data
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
+          description: HINTS_NOT_ALLOWED
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Not Found
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: NO_MORE_HINTS or ATTEMPT_ALREADY_SUBMITTED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /attempts/{attemptId}/submit:
+    post:
+      tags:
+        - Activities
+      summary: Submit the answer of an attempt
+      operationId: postAttemptsByAttemptIdSubmit
+      description: |-
+        Scores the attempt and returns the updated mastery, detected misconceptions, achievements awarded, and the next recommendation.
+
+        Allowed roles: student.
+
+        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+      x-roles:
+        - student
+      parameters:
+        - name: attemptId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+            example: 101
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmitAttemptRequest'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/AttemptResult'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: ATTEMPT_ALREADY_SUBMITTED
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
   /skills/{skillId}/challenge:
+    get:
+      tags:
+        - Assessments
+      summary: Get the challenge (test-out) questions for a skill
+      operationId: getSkillsBySkillIdChallenge
+      description: |-
+        Allowed roles: student.
+
+        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+      x-roles:
+        - student
+      parameters:
+        - name: skillId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/StudentActivity'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     post:
       tags:
         - Assessments
-      summary: Submit challenge (test-out) attempt to unlock a skill
+      summary: Submit a challenge (test-out) attempt
+      operationId: postSkillsBySkillIdChallenge
+      description: |-
+        A passed challenge unlocks the skill (status unlocked_by_challenge).
+
+        Allowed roles: student.
+
+        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+      x-roles:
+        - student
       parameters:
         - name: skillId
           in: path
@@ -2986,7 +4081,7 @@ paths:
             schema:
               $ref: '#/components/schemas/ChallengeAttemptRequest'
       responses:
-        '200':
+        '201':
           description: Success
           content:
             application/json:
@@ -3002,25 +4097,25 @@ paths:
                   - success
                   - data
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
+          description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Not Found
+          description: Resource not found
           content:
             application/json:
               schema:
@@ -3029,7 +4124,14 @@ paths:
     get:
       tags:
         - Recommendations
-      summary: Get adaptive recommendations for student
+      summary: Get adaptive recommendations
+      operationId: getStudentRecommendations
+      description: |-
+        Allowed roles: student.
+
+        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+      x-roles:
+        - student
       responses:
         '200':
           description: Success
@@ -3048,26 +4150,14 @@ paths:
                 required:
                   - success
                   - data
-        '400':
-          description: Validation or business rule error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Not Found
+          description: Not allowed for this role or account status
           content:
             application/json:
               schema:
@@ -3077,6 +4167,13 @@ paths:
       tags:
         - Recommendations
       summary: Accept, decline, or complete a recommendation
+      operationId: postStudentRecommendationsByRecommendationIdRespond
+      description: |-
+        Allowed roles: student.
+
+        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+      x-roles:
+        - student
       parameters:
         - name: recommendationId
           in: path
@@ -3110,25 +4207,25 @@ paths:
                   - success
                   - data
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
+          description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Not Found
+          description: Resource not found
           content:
             application/json:
               schema:
@@ -3137,7 +4234,16 @@ paths:
     get:
       tags:
         - Curriculum
-      summary: List curriculum domains
+      summary: List domains
+      operationId: getCurriculumDomains
+      description: |-
+        Allowed roles: student, parent, admin.
+
+        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+      x-roles:
+        - student
+        - parent
+        - admin
       responses:
         '200':
           description: Success
@@ -3156,26 +4262,14 @@ paths:
                 required:
                   - success
                   - data
-        '400':
-          description: Validation or business rule error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Not Found
+          description: Not allowed for this role or account status
           content:
             application/json:
               schema:
@@ -3185,6 +4279,15 @@ paths:
       tags:
         - Curriculum
       summary: List competencies in a domain
+      operationId: getCurriculumDomainsByDomainIdCompetencies
+      description: |-
+        Allowed roles: student, parent, admin.
+
+        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+      x-roles:
+        - student
+        - parent
+        - admin
       parameters:
         - name: domainId
           in: path
@@ -3214,25 +4317,25 @@ paths:
                   - success
                   - data
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
+          description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Not Found
+          description: Resource not found
           content:
             application/json:
               schema:
@@ -3242,6 +4345,15 @@ paths:
       tags:
         - Curriculum
       summary: List published skills
+      operationId: getCurriculumSkills
+      description: |-
+        Allowed roles: student, parent, admin.
+
+        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+      x-roles:
+        - student
+        - parent
+        - admin
       parameters:
         - name: competencyId
           in: query
@@ -3256,6 +4368,21 @@ paths:
           required: false
           schema:
             $ref: '#/components/schemas/SkillAgeBand'
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
       responses:
         '200':
           description: Success
@@ -3271,29 +4398,26 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/Skill'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
                 required:
                   - success
                   - data
+                  - meta
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Not Found
+          description: Not allowed for this role or account status
           content:
             application/json:
               schema:
@@ -3302,7 +4426,16 @@ paths:
     get:
       tags:
         - Curriculum
-      summary: Get skill details and prerequisites
+      summary: Get a skill with its prerequisites
+      operationId: getCurriculumSkillsBySkillId
+      description: |-
+        Allowed roles: student, parent, admin.
+
+        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+      x-roles:
+        - student
+        - parent
+        - admin
       parameters:
         - name: skillId
           in: path
@@ -3330,25 +4463,116 @@ paths:
                   - success
                   - data
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
+          description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Not Found
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /curriculum/lessons:
+    get:
+      tags:
+        - Curriculum
+      summary: List published lessons
+      operationId: getCurriculumLessons
+      description: |-
+        Allowed roles: student, parent, admin.
+
+        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+      x-roles:
+        - student
+        - parent
+        - admin
+      parameters:
+        - name: domainId
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+        - name: unit
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 10
+        - name: skillId
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Lesson'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+                required:
+                  - success
+                  - data
+                  - meta
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
           content:
             application/json:
               schema:
@@ -3357,7 +4581,16 @@ paths:
     get:
       tags:
         - Curriculum
-      summary: Get lesson details
+      summary: Get a lesson
+      operationId: getCurriculumLessonsByLessonId
+      description: |-
+        Allowed roles: student, parent, admin.
+
+        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+      x-roles:
+        - student
+        - parent
+        - admin
       parameters:
         - name: lessonId
           in: path
@@ -3385,25 +4618,25 @@ paths:
                   - success
                   - data
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
+          description: PREMIUM_REQUIRED for premium lessons without an active subscription
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Not Found
+          description: Resource not found
           content:
             application/json:
               schema:
@@ -3412,7 +4645,16 @@ paths:
     patch:
       tags:
         - Curriculum
-      summary: Update content or practical completion for a lesson
+      summary: Update content / practical completion of a lesson
+      operationId: patchCurriculumLessonsByLessonIdProgress
+      description: |-
+        is_completed is computed by the server (content + practical + quiz >= 70).
+
+        Allowed roles: student.
+
+        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+      x-roles:
+        - student
       parameters:
         - name: lessonId
           in: path
@@ -3446,184 +4688,25 @@ paths:
                   - success
                   - data
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
+          description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Not Found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-  /student/link-codes:
-    post:
-      tags:
-        - Linking & Guardian
-      summary: Generate 15-minute parent linking code
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/GenerateLinkCodeRequest'
-      responses:
-        '201':
-          description: Success
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                    const: true
-                  data:
-                    $ref: '#/components/schemas/LinkCodeResponse'
-                required:
-                  - success
-                  - data
-        '400':
-          description: Validation or business rule error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Not Found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-  /student/link-requests:
-    get:
-      tags:
-        - Linking & Guardian
-      summary: List pending/recent linking requests for student
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                    const: true
-                  data:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/ParentStudentLink'
-                required:
-                  - success
-                  - data
-        '400':
-          description: Validation or business rule error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Not Found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-  /student/link-requests/{linkId}/respond:
-    post:
-      tags:
-        - Linking & Guardian
-      summary: Approve or reject a parent linking request
-      parameters:
-        - name: linkId
-          in: path
-          required: true
-          description: Resource identifier
-          schema:
-            type: integer
-            format: int32
-            minimum: 1
-            example: 1
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RespondLinkRequest'
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                    const: true
-                  data:
-                    $ref: '#/components/schemas/ParentStudentLink'
-                required:
-                  - success
-                  - data
-        '400':
-          description: Validation or business rule error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Not Found
+          description: Resource not found
           content:
             application/json:
               schema:
@@ -3631,8 +4714,54 @@ paths:
   /parent/profile:
     get:
       tags:
-        - Linking & Guardian
-      summary: Get parent profile
+        - Parent
+      summary: Get the parent profile
+      operationId: getParentProfile
+      description: 'Allowed roles: parent.'
+      x-roles:
+        - parent
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/ParentProfile'
+                required:
+                  - success
+                  - data
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    patch:
+      tags:
+        - Parent
+      summary: Update the parent profile
+      operationId: patchParentProfile
+      description: 'Allowed roles: parent.'
+      x-roles:
+        - parent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateParentProfileRequest'
       responses:
         '200':
           description: Success
@@ -3650,76 +4779,19 @@ paths:
                   - success
                   - data
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Not Found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-  /parent/link-requests:
-    post:
-      tags:
-        - Linking & Guardian
-      summary: Submit student linking code to create pending link request
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SubmitLinkCodeRequest'
-      responses:
-        '201':
-          description: Success
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                    const: true
-                  data:
-                    $ref: '#/components/schemas/ParentStudentLink'
-                required:
-                  - success
-                  - data
-        '400':
-          description: Validation or business rule error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Not Found
+          description: Not allowed for this role or account status
           content:
             application/json:
               schema:
@@ -3727,8 +4799,12 @@ paths:
   /parent/students:
     get:
       tags:
-        - Linking & Guardian
-      summary: List linked students for parent
+        - Parent
+      summary: List linked students
+      operationId: getParentStudents
+      description: 'Allowed roles: parent.'
+      x-roles:
+        - parent
       responses:
         '200':
           description: Success
@@ -3747,26 +4823,14 @@ paths:
                 required:
                   - success
                   - data
-        '400':
-          description: Validation or business rule error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Not Found
+          description: Not allowed for this role or account status
           content:
             application/json:
               schema:
@@ -3774,8 +4838,12 @@ paths:
   /parent/students/{studentId}/progress:
     get:
       tags:
-        - Linking & Guardian
-      summary: View authorized linked student progress
+        - Parent
+      summary: View a linked student's lesson progress
+      operationId: getParentStudentsByStudentIdProgress
+      description: 'Allowed roles: parent.'
+      x-roles:
+        - parent
       parameters:
         - name: studentId
           in: path
@@ -3811,6 +4879,21 @@ paths:
               - completed
               - in_progress
               - not_started
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
       responses:
         '200':
           description: Success
@@ -3826,29 +4909,215 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/LessonProgress'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
                 required:
                   - success
                   - data
+                  - meta
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
+          description: NOT_LINKED (the student is not actively linked to this parent)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Not Found
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /parent/students/{studentId}/mastery:
+    get:
+      tags:
+        - Parent
+      summary: View a linked student's skill mastery
+      operationId: getParentStudentsByStudentIdMastery
+      description: 'Allowed roles: parent.'
+      x-roles:
+        - parent
+      parameters:
+        - name: studentId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SkillMastery'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: NOT_LINKED (the student is not actively linked to this parent)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /parent/students/{studentId}/gaps:
+    get:
+      tags:
+        - Parent
+      summary: View a linked student's learning gaps
+      operationId: getParentStudentsByStudentIdGaps
+      description: 'Allowed roles: parent.'
+      x-roles:
+        - parent
+      parameters:
+        - name: studentId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LearningGap'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: NOT_LINKED (the student is not actively linked to this parent)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /parent/students/{studentId}/achievements:
+    get:
+      tags:
+        - Parent
+      summary: View a linked student's achievements
+      operationId: getParentStudentsByStudentIdAchievements
+      description: 'Allowed roles: parent.'
+      x-roles:
+        - parent
+      parameters:
+        - name: studentId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/StudentAchievement'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: NOT_LINKED (the student is not actively linked to this parent)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found
           content:
             application/json:
               schema:
@@ -3856,8 +5125,12 @@ paths:
   /parent/students/{studentId}/recommendations:
     get:
       tags:
-        - Linking & Guardian
-      summary: View permitted recommendations for linked student
+        - Parent
+      summary: View a linked student's recommendations
+      operationId: getParentStudentsByStudentIdRecommendations
+      description: 'Allowed roles: parent.'
+      x-roles:
+        - parent
       parameters:
         - name: studentId
           in: path
@@ -3887,87 +5160,40 @@ paths:
                   - success
                   - data
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
+          description: NOT_LINKED (the student is not actively linked to this parent)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Not Found
+          description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-  /parent/consents:
+  /parent/students/{studentId}/reset-password:
     post:
       tags:
-        - Linking & Guardian
-      summary: Grant or refuse guardian consent for a child under 13
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/GuardianConsentRequest'
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                    const: true
-                  data:
-                    $ref: '#/components/schemas/User'
-                required:
-                  - success
-                  - data
-        '400':
-          description: Validation or business rule error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Not Found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-  /associations/{linkId}:
-    delete:
-      tags:
-        - Linking & Guardian
-      summary: Revoke a parent-student association
+        - Parent
+      summary: Reset the linked student's password
+      operationId: postParentStudentsByStudentIdResetPassword
+      description: 'Allowed roles: parent.'
+      x-roles:
+        - parent
       parameters:
-        - name: linkId
+        - name: studentId
           in: path
           required: true
           description: Resource identifier
@@ -3976,29 +5202,35 @@ paths:
             format: int32
             minimum: 1
             example: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResetChildPasswordRequest'
       responses:
         '200':
           description: Success
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
+          description: NOT_LINKED (the student is not actively linked to this parent)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Not Found
+          description: Resource not found
           content:
             application/json:
               schema:
@@ -4007,7 +5239,17 @@ paths:
     get:
       tags:
         - Subscriptions & Privacy
-      summary: List subscriptions for linked students
+      summary: List subscriptions
+      operationId: getSubscriptions
+      description: |-
+        Parent: subscriptions of linked students. Student: own subscriptions.
+
+        Allowed roles: parent, student.
+
+        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+      x-roles:
+        - parent
+        - student
       responses:
         '200':
           description: Success
@@ -4026,26 +5268,14 @@ paths:
                 required:
                   - success
                   - data
-        '400':
-          description: Validation or business rule error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Not Found
+          description: Not allowed for this role or account status
           content:
             application/json:
               schema:
@@ -4053,7 +5283,11 @@ paths:
     post:
       tags:
         - Subscriptions & Privacy
-      summary: Subscribe a linked student to monthly or annual plan
+      summary: Subscribe a linked student (monthly or annual)
+      operationId: postSubscriptions
+      description: 'Allowed roles: parent.'
+      x-roles:
+        - parent
       requestBody:
         required: true
         content:
@@ -4077,34 +5311,42 @@ paths:
                   - success
                   - data
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
+          description: NOT_LINKED
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '404':
-          description: Not Found
+        '409':
+          description: SUBSCRIPTION_ALREADY_ACTIVE
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-  /subscriptions/{subscriptionId}/cancel:
-    post:
+  /subscriptions/{subscriptionId}:
+    get:
       tags:
         - Subscriptions & Privacy
-      summary: Cancel an active subscription
+      summary: Get a subscription
+      operationId: getSubscriptionsBySubscriptionId
+      description: |-
+        Allowed roles: parent, student.
+
+        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+      x-roles:
+        - parent
+        - student
       parameters:
         - name: subscriptionId
           in: path
@@ -4132,25 +5374,143 @@ paths:
                   - success
                   - data
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
+          description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Not Found
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /subscriptions/{subscriptionId}/cancel:
+    post:
+      tags:
+        - Subscriptions & Privacy
+      summary: Cancel an active subscription
+      operationId: postSubscriptionsBySubscriptionIdCancel
+      description: 'Allowed roles: parent.'
+      x-roles:
+        - parent
+      parameters:
+        - name: subscriptionId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/Subscription'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /subscriptions/{subscriptionId}/renew:
+    post:
+      tags:
+        - Subscriptions & Privacy
+      summary: Renew a subscription
+      operationId: postSubscriptionsBySubscriptionIdRenew
+      description: 'Allowed roles: parent.'
+      x-roles:
+        - parent
+      parameters:
+        - name: subscriptionId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/Subscription'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found
           content:
             application/json:
               schema:
@@ -4159,7 +5519,11 @@ paths:
     post:
       tags:
         - Subscriptions & Privacy
-      summary: Request child account and learning data deletion
+      summary: Request deletion of a child's account and learning data
+      operationId: postPrivacyDeletionRequests
+      description: 'Allowed roles: parent.'
+      x-roles:
+        - parent
       requestBody:
         required: true
         content:
@@ -4183,25 +5547,57 @@ paths:
                   - success
                   - data
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
+          description: NOT_LINKED
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '404':
-          description: Not Found
+    get:
+      tags:
+        - Subscriptions & Privacy
+      summary: List the parent's deletion requests
+      operationId: getPrivacyDeletionRequests
+      description: 'Allowed roles: parent.'
+      x-roles:
+        - parent
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DeletionRequest'
+                required:
+                  - success
+                  - data
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
           content:
             application/json:
               schema:
@@ -4209,8 +5605,38 @@ paths:
   /admin/users:
     get:
       tags:
-        - Admin & Evaluation
-      summary: List platform users
+        - Admin
+      summary: List users
+      operationId: getAdminUsers
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      parameters:
+        - name: role
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/UserRole'
+        - name: accountStatus
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/AccountStatus'
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
       responses:
         '200':
           description: Success
@@ -4226,29 +5652,26 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/User'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
                 required:
                   - success
                   - data
+                  - meta
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Not Found
+          description: Not allowed for this role or account status
           content:
             application/json:
               schema:
@@ -4256,8 +5679,12 @@ paths:
   /admin/users/{userId}:
     patch:
       tags:
-        - Admin & Evaluation
-      summary: Update user role or account status
+        - Admin
+      summary: Update a user's role or account status
+      operationId: patchAdminUsersByUserId
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
       parameters:
         - name: userId
           in: path
@@ -4291,34 +5718,348 @@ paths:
                   - success
                   - data
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
+          description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Not Found
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/domains:
+    post:
+      tags:
+        - Admin
+      summary: Create a domain
+      operationId: postAdminDomains
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertDomainRequest'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/Domain'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Duplicate code
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/domains/{domainId}:
+    patch:
+      tags:
+        - Admin
+      summary: Update a domain
+      operationId: patchAdminDomainsByDomainId
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      parameters:
+        - name: domainId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertDomainRequest'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/Domain'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/competencies:
+    post:
+      tags:
+        - Admin
+      summary: Create a competency
+      operationId: postAdminCompetencies
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertCompetencyRequest'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/Competency'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/competencies/{competencyId}:
+    patch:
+      tags:
+        - Admin
+      summary: Update a competency
+      operationId: patchAdminCompetenciesByCompetencyId
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      parameters:
+        - name: competencyId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertCompetencyRequest'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/Competency'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
   /admin/skills:
+    get:
+      tags:
+        - Admin
+      summary: List skills (including unpublished)
+      operationId: getAdminSkills
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      parameters:
+        - name: competencyId
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+        - name: published
+          in: query
+          required: false
+          schema:
+            type: boolean
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Skill'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+                required:
+                  - success
+                  - data
+                  - meta
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     post:
       tags:
-        - Admin & Evaluation
+        - Admin
       summary: Create a skill
+      operationId: postAdminSkills
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
       requestBody:
         required: true
         content:
@@ -4342,25 +6083,202 @@ paths:
                   - success
                   - data
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Duplicate code
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/skills/{skillId}:
+    get:
+      tags:
+        - Admin
+      summary: Get a skill
+      operationId: getAdminSkillsBySkillId
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      parameters:
+        - name: skillId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/Skill'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Not Found
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    patch:
+      tags:
+        - Admin
+      summary: Update a skill
+      operationId: patchAdminSkillsBySkillId
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      parameters:
+        - name: skillId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertSkillRequest'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/Skill'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      tags:
+        - Admin
+      summary: Delete a skill
+      operationId: deleteAdminSkillsBySkillId
+      description: |-
+        Fails with 409 when learner data references the skill; unpublish it instead.
+
+        Allowed roles: admin.
+      x-roles:
+        - admin
+      parameters:
+        - name: skillId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '204':
+          description: Success
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Skill is in use
           content:
             application/json:
               schema:
@@ -4368,8 +6286,12 @@ paths:
   /admin/skills/{skillId}/prerequisites:
     put:
       tags:
-        - Admin & Evaluation
-      summary: Replace skill prerequisites with cycle validation
+        - Admin
+      summary: Replace skill prerequisites (cycle validated)
+      operationId: putAdminSkillsBySkillIdPrerequisites
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
       parameters:
         - name: skillId
           in: path
@@ -4405,34 +6327,120 @@ paths:
                   - success
                   - data
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
+          description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Not Found
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: PREREQUISITE_CYCLE
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
   /admin/lessons:
+    get:
+      tags:
+        - Admin
+      summary: List lessons (including unpublished)
+      operationId: getAdminLessons
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      parameters:
+        - name: domainId
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+        - name: published
+          in: query
+          required: false
+          schema:
+            type: boolean
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Lesson'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+                required:
+                  - success
+                  - data
+                  - meta
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     post:
       tags:
-        - Admin & Evaluation
+        - Admin
       summary: Create a lesson
+      operationId: postAdminLessons
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
       requestBody:
         required: true
         content:
@@ -4456,34 +6464,38 @@ paths:
                   - success
                   - data
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
+          description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '404':
-          description: Not Found
+        '409':
+          description: Duplicate code
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-  /admin/lessons/{lessonId}/publish:
-    post:
+  /admin/lessons/{lessonId}:
+    get:
       tags:
-        - Admin & Evaluation
-      summary: Publish lesson after validating content, quiz, and practical activity
+        - Admin
+      summary: Get a lesson
+      operationId: getAdminLessonsByLessonId
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
       parameters:
         - name: lessonId
           in: path
@@ -4511,34 +6523,355 @@ paths:
                   - success
                   - data
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
+          description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Not Found
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    patch:
+      tags:
+        - Admin
+      summary: Update a lesson
+      operationId: patchAdminLessonsByLessonId
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      parameters:
+        - name: lessonId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertLessonRequest'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/Lesson'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      tags:
+        - Admin
+      summary: Delete a lesson
+      operationId: deleteAdminLessonsByLessonId
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      parameters:
+        - name: lessonId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '204':
+          description: Success
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/lessons/{lessonId}/publish:
+    post:
+      tags:
+        - Admin
+      summary: Publish a lesson after validating content, quiz and practical activity
+      operationId: postAdminLessonsByLessonIdPublish
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      parameters:
+        - name: lessonId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/Lesson'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: LESSON_NOT_PUBLISHABLE (missing content, quiz or practical activity)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/lessons/{lessonId}/unpublish:
+    post:
+      tags:
+        - Admin
+      summary: Unpublish a lesson
+      operationId: postAdminLessonsByLessonIdUnpublish
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      parameters:
+        - name: lessonId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/Lesson'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
   /admin/activities:
+    get:
+      tags:
+        - Admin
+      summary: List activities (including unpublished, with answer key)
+      operationId: getAdminActivities
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      parameters:
+        - name: lessonId
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+        - name: skillId
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+        - name: questionSet
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/QuestionSet'
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Activity'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+                required:
+                  - success
+                  - data
+                  - meta
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     post:
       tags:
-        - Admin & Evaluation
+        - Admin
       summary: Create an activity or practical task
+      operationId: postAdminActivities
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
       requestBody:
         required: true
         content:
@@ -4562,25 +6895,689 @@ paths:
                   - success
                   - data
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Violates activity rules (simulation_template, lesson_id)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/activities/{activityId}:
+    get:
+      tags:
+        - Admin
+      summary: Get an activity
+      operationId: getAdminActivitiesByActivityId
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      parameters:
+        - name: activityId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/Activity'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Not Found
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    patch:
+      tags:
+        - Admin
+      summary: Update an activity
+      operationId: patchAdminActivitiesByActivityId
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      parameters:
+        - name: activityId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertActivityRequest'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/Activity'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      tags:
+        - Admin
+      summary: Delete an activity
+      operationId: deleteAdminActivitiesByActivityId
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      parameters:
+        - name: activityId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '204':
+          description: Success
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/activities/{activityId}/hints:
+    put:
+      tags:
+        - Admin
+      summary: Replace the activity hints (max 3)
+      operationId: putAdminActivitiesByActivityIdHints
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      parameters:
+        - name: activityId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertHintsRequest'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ActivityHint'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Hints are not allowed for diagnostic, challenge or quiz activities
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/activities/{activityId}/misconceptions:
+    put:
+      tags:
+        - Admin
+      summary: Replace the misconception mappings of an activity
+      operationId: putAdminActivitiesByActivityIdMisconceptions
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      parameters:
+        - name: activityId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetActivityMisconceptionsRequest'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Misconception'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/misconceptions:
+    get:
+      tags:
+        - Admin
+      summary: List misconceptions
+      operationId: getAdminMisconceptions
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      parameters:
+        - name: skillId
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Misconception'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+                required:
+                  - success
+                  - data
+                  - meta
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    post:
+      tags:
+        - Admin
+      summary: Create a misconception
+      operationId: postAdminMisconceptions
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertMisconceptionRequest'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/Misconception'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Duplicate code
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/misconceptions/{misconceptionId}:
+    patch:
+      tags:
+        - Admin
+      summary: Update a misconception
+      operationId: patchAdminMisconceptionsByMisconceptionId
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      parameters:
+        - name: misconceptionId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertMisconceptionRequest'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/Misconception'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      tags:
+        - Admin
+      summary: Delete a misconception
+      operationId: deleteAdminMisconceptionsByMisconceptionId
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      parameters:
+        - name: misconceptionId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '204':
+          description: Success
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/achievements:
+    post:
+      tags:
+        - Admin
+      summary: Create an achievement
+      operationId: postAdminAchievements
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertAchievementRequest'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/Achievement'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Duplicate code
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/achievements/{achievementId}:
+    patch:
+      tags:
+        - Admin
+      summary: Update an achievement
+      operationId: patchAdminAchievementsByAchievementId
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      parameters:
+        - name: achievementId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertAchievementRequest'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/Achievement'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found
           content:
             application/json:
               schema:
@@ -4588,8 +7585,12 @@ paths:
   /admin/reports/summary:
     get:
       tags:
-        - Admin & Evaluation
-      summary: Get basic administrative reports and metrics
+        - Admin
+      summary: Basic administrative reports and metrics
+      operationId: getAdminReportsSummary
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
       responses:
         '200':
           description: Success
@@ -4607,26 +7608,14 @@ paths:
                 required:
                   - success
                   - data
-        '400':
-          description: Validation or business rule error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Not Found
+          description: Not allowed for this role or account status
           content:
             application/json:
               schema:
@@ -4634,8 +7623,48 @@ paths:
   /admin/audit-logs:
     get:
       tags:
-        - Admin & Evaluation
+        - Admin
       summary: View audit log records
+      operationId: getAdminAuditLogs
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      parameters:
+        - name: actorUserId
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+        - name: action
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 100
+        - name: targetType
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 50
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
       responses:
         '200':
           description: Success
@@ -4651,29 +7680,95 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/AuditLog'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
                 required:
                   - success
                   - data
+                  - meta
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
+          description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '404':
-          description: Not Found
+  /admin/privacy/deletion-requests:
+    get:
+      tags:
+        - Admin
+      summary: List deletion requests
+      operationId: getAdminPrivacyDeletionRequests
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/DeletionStatus'
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DeletionRequest'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+                required:
+                  - success
+                  - data
+                  - meta
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
           content:
             application/json:
               schema:
@@ -4681,8 +7776,12 @@ paths:
   /admin/privacy/deletion-requests/{requestId}/approve:
     post:
       tags:
-        - Admin & Evaluation
-      summary: Approve child data deletion request
+        - Admin
+      summary: Approve a deletion request
+      operationId: postAdminPrivacyDeletionRequestsByRequestIdApprove
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
       parameters:
         - name: requestId
           in: path
@@ -4710,25 +7809,96 @@ paths:
                   - success
                   - data
         '400':
-          description: Validation or business rule error
+          description: Validation error (code VALIDATION_ERROR)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized
+          description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Forbidden
+          description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Not Found
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Request is not pending
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/privacy/deletion-requests/{requestId}/reject:
+    post:
+      tags:
+        - Admin
+      summary: Reject a deletion request
+      operationId: postAdminPrivacyDeletionRequestsByRequestIdReject
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/DeletionRequest'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Request is not pending
           content:
             application/json:
               schema:
