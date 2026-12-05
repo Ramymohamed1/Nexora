@@ -7,7 +7,9 @@ info:
 
     Conventions: every success response is `{ success: true, data, meta? }`; every error is `{ success: false, message, code, details? }`. Timestamps are ISO-8601 UTC. Lists support `page` and `limit`.
 
-    Student registration: username + birth_date + parent_email. The link code is emailed to the parent, who approves it; the student then enters the code and confirms. Unlinked student accounts are deleted after one week. A student can have at most 2 linked parents.
+    Student registration: username + birth_date + parent_email. The link code is emailed to the parent, who approves it; the student then enters the code and confirms. Unlinked student accounts are deleted after one week. A student can have at most 2 linked parents. Link codes are valid 48 hours.
+
+    Authentication: access token = stateless JWT (15 min); refresh token = opaque random token (7 days) stored hashed in the refresh_token table and rotated on every refresh. Students in pending_parent_link get a limited token (scope = link_only); other endpoints answer 403 PARENT_LINK_REQUIRED.
 servers:
   - url: http://localhost:3000/api/v1
     description: Local Development
@@ -221,13 +223,13 @@ components:
         - NOT_FOUND
         - INVALID_CREDENTIALS
         - ACCOUNT_SUSPENDED
-        - ACCOUNT_PENDING_PARENT_LINK
+        - PARENT_LINK_REQUIRED
         - USERNAME_TAKEN
         - EMAIL_TAKEN
         - AGE_OUT_OF_RANGE
         - CODE_INVALID
         - CODE_EXPIRED
-        - CODE_NOT_APPROVED
+        - PARENT_APPROVAL_PENDING
         - CODE_ATTEMPTS_EXCEEDED
         - PARENT_LIMIT_REACHED
         - LINK_ALREADY_EXISTS
@@ -416,6 +418,7 @@ components:
       properties:
         refreshToken:
           type: string
+          description: The opaque refresh token received at login or at the previous refresh
       required:
         - refreshToken
     AuthResponse:
@@ -423,20 +426,29 @@ components:
       properties:
         accessToken:
           type: string
+          description: Stateless JWT, valid 15 minutes.
         refreshToken:
           type: string
+          description: Random opaque token (not a JWT), valid 7 days, rotated on every refresh. Stored hashed in the refresh_token table.
+        scope:
+          type: string
+          enum:
+            - full
+            - link_only
         user:
           $ref: '#/components/schemas/User'
       required:
         - accessToken
         - refreshToken
+        - scope
         - user
+      description: 'scope = link_only for students in pending_parent_link: only the endpoints marked x-allowed-while-pending are usable.'
     PasswordResetRequest:
       type: object
       properties:
         username:
           type: string
-          description: For students the code is sent to the parent's email; for parents/admins to their own email.
+          description: 'Students: the code is sent to the linked parent''s email; if no parent is linked yet (pending_parent_link), to the parent_email of the open link code. Parents/admins: to their own email.'
       required:
         - username
     PasswordResetConfirm:
@@ -577,9 +589,7 @@ components:
         parent_email:
           type: string
           format: email
-          description: Parent email (lowercase). Replaces any open code for the same email.
-      required:
-        - parent_email
+          description: 'Optional. Omitted = resend to the email the current code was sent to. Sent and different = change of email: the old open code is marked replaced_at and the new code goes to the new email.'
     ParentLinkInvitation:
       type: object
       properties:
@@ -2262,7 +2272,7 @@ paths:
       summary: Register a student or parent account
       operationId: postAuthRegister
       description: |-
-        Student: registers with username + birth_date + parent_email. The account is created as `pending_parent_link` with an `activation_deadline` (1 week). The system generates a link code and emails it, with the website link, to parent_email; the code is never returned to the student. Unlinked student accounts are deleted after the deadline.
+        Student: registers with username + birth_date + parent_email. The account is created as `pending_parent_link` with an `activation_deadline` (1 week). The system generates a link code (valid 48 hours, never beyond the activation deadline) and emails it, with the website link, to parent_email; the code is never returned to the student. The response contains a limited token (scope = link_only) so the student can enter the code later. Unlinked student accounts are deleted after the deadline.
 
         Parent: creates a parent account (the email must match the address the code was sent to in order to approve a code).
       requestBody:
@@ -2342,7 +2352,7 @@ paths:
         - Auth
       summary: Log in
       operationId: postAuthLogin
-      description: Students log in with their username. A student in `pending_parent_link` can log in but is limited to the linking endpoints (assumption A2).
+      description: Students log in with their username. A student in `pending_parent_link` receives a limited token (scope = link_only) and can only use the endpoints marked x-allowed-while-pending; every other endpoint returns 403 PARENT_LINK_REQUIRED. Returns an access token (15 min) and an opaque refresh token (7 days).
       requestBody:
         required: true
         content:
@@ -2412,7 +2422,7 @@ paths:
         - Auth
       summary: Refresh the access token
       operationId: postAuthRefresh
-      description: 'Assumption A1: refresh tokens are stateless JWTs (no refresh_token table in the schema).'
+      description: 'Rotation: every call returns a NEW refresh token and revokes the old one. Reusing an already-rotated token revokes the whole token family (stolen-token protection). The account status is re-read from the database, so a student who just got linked receives a full-scope token without logging in again.'
       requestBody:
         required: true
         content:
@@ -2446,15 +2456,25 @@ paths:
                 message: Validation error (code VALIDATION_ERROR)
                 code: VALIDATION_ERROR
         '401':
-          description: Refresh token invalid or expired
+          description: Refresh token invalid, expired, revoked or reused
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Refresh token invalid or expired
+                message: Refresh token invalid, expired, revoked or reused
                 code: UNAUTHORIZED
+        '403':
+          description: ACCOUNT_SUSPENDED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: ACCOUNT_SUSPENDED
+                code: ACCOUNT_SUSPENDED
       security: []
   /auth/logout:
     post:
@@ -2463,7 +2483,7 @@ paths:
       summary: Log out
       operationId: postAuthLogout
       description: |-
-        Assumption A1: the client discards its tokens. Server-side revocation requires a refresh_token table.
+        Revokes the refresh token family of this device session. The access token expires on its own (max 15 minutes).
 
         Also available while the student is in pending_parent_link status.
       x-allowed-while-pending: true
@@ -2502,7 +2522,7 @@ paths:
         - Auth
       summary: Request a password reset code
       operationId: postAuthPasswordResetRequest
-      description: Always returns 202, whether or not the username exists. For students the code goes to the parent email.
+      description: 'Always returns 202, whether or not the username exists. Students: the code goes to the linked parent email, or to the parent_email of the open link code while the student is still pending_parent_link. Parents/admins: to their own email.'
       requestBody:
         required: true
         content:
@@ -2539,6 +2559,7 @@ paths:
         - Auth
       summary: Confirm the reset code and set a new password
       operationId: postAuthPasswordResetConfirm
+      description: On success all refresh tokens of the user are revoked, so every device is logged out.
       requestBody:
         required: true
         content:
@@ -2718,10 +2739,10 @@ paths:
     post:
       tags:
         - Parent Linking
-      summary: Send (or resend) a link code to a parent email
+      summary: Resend the link code, or change the parent email
       operationId: postStudentLinkCodesResend
       description: |-
-        Also used to add a second parent, or to change a wrong email. Any open code for the same parent_email is replaced (replaced_at). A student can have at most 2 linked parents.
+        Use it when the code expired, was locked after 5 wrong attempts, or the student typed a wrong parent email at registration (the student stays locked until the account is deleted after 7 days). parent_email is optional: omitted = same email; a different email replaces the open code (replaced_at) and a new code is emailed to the new address. The same request is also used to invite a second parent after the first one is linked (at most 2 linked parents). Every call counts against the same resend rate limit. The new code is valid 48 hours (never beyond activation_deadline).
 
         Allowed roles: student.
 
@@ -2983,15 +3004,15 @@ paths:
                 message: CODE_INVALID
                 code: CODE_INVALID
         '409':
-          description: CODE_NOT_APPROVED (the parent has not approved yet)
+          description: PARENT_APPROVAL_PENDING (the parent has not approved yet)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: CODE_NOT_APPROVED (the parent has not approved yet)
-                code: CODE_NOT_APPROVED
+                message: PARENT_APPROVAL_PENDING (the parent has not approved yet)
+                code: PARENT_APPROVAL_PENDING
         '410':
           description: CODE_EXPIRED
           content:
@@ -3019,7 +3040,7 @@ paths:
       summary: Revoke a parent-student link
       operationId: postLinksByLinkIdRevoke
       description: |-
-        Records revoked_at and revoked_by (parent / student / admin). If one parent leaves, the other parent keeps access.
+        Records revoked_at and revoked_by (parent / student / admin). If one parent leaves, the other parent keeps access. When a parent revokes a link, the affected student sessions are closed.
 
         Allowed roles: student, parent, admin.
 
@@ -3104,7 +3125,7 @@ paths:
       description: |-
         Allowed roles: student.
 
-        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+        Students in pending_parent_link status (limited link_only token) receive 403 PARENT_LINK_REQUIRED.
       x-roles:
         - student
       responses:
@@ -3134,15 +3155,15 @@ paths:
                 message: Missing or invalid access token
                 code: UNAUTHORIZED
         '403':
-          description: Not allowed for this role or account status
+          description: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Not allowed for this role or account status
-                code: FORBIDDEN
+                message: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
+                code: PARENT_LINK_REQUIRED
     patch:
       tags:
         - Student
@@ -3151,7 +3172,7 @@ paths:
       description: |-
         Allowed roles: student.
 
-        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+        Students in pending_parent_link status (limited link_only token) receive 403 PARENT_LINK_REQUIRED.
       x-roles:
         - student
       requestBody:
@@ -3197,15 +3218,15 @@ paths:
                 message: Missing or invalid access token
                 code: UNAUTHORIZED
         '403':
-          description: Not allowed for this role or account status
+          description: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Not allowed for this role or account status
-                code: FORBIDDEN
+                message: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
+                code: PARENT_LINK_REQUIRED
   /student/progress:
     get:
       tags:
@@ -3215,7 +3236,7 @@ paths:
       description: |-
         Allowed roles: student.
 
-        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+        Students in pending_parent_link status (limited link_only token) receive 403 PARENT_LINK_REQUIRED.
       x-roles:
         - student
       parameters:
@@ -3301,15 +3322,15 @@ paths:
                 message: Missing or invalid access token
                 code: UNAUTHORIZED
         '403':
-          description: Not allowed for this role or account status
+          description: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Not allowed for this role or account status
-                code: FORBIDDEN
+                message: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
+                code: PARENT_LINK_REQUIRED
   /student/mastery:
     get:
       tags:
@@ -3319,7 +3340,7 @@ paths:
       description: |-
         Allowed roles: student.
 
-        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+        Students in pending_parent_link status (limited link_only token) receive 403 PARENT_LINK_REQUIRED.
       x-roles:
         - student
       parameters:
@@ -3378,15 +3399,15 @@ paths:
                 message: Missing or invalid access token
                 code: UNAUTHORIZED
         '403':
-          description: Not allowed for this role or account status
+          description: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Not allowed for this role or account status
-                code: FORBIDDEN
+                message: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
+                code: PARENT_LINK_REQUIRED
   /student/gaps:
     get:
       tags:
@@ -3396,7 +3417,7 @@ paths:
       description: |-
         Allowed roles: student.
 
-        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+        Students in pending_parent_link status (limited link_only token) receive 403 PARENT_LINK_REQUIRED.
       x-roles:
         - student
       parameters:
@@ -3444,15 +3465,15 @@ paths:
                 message: Missing or invalid access token
                 code: UNAUTHORIZED
         '403':
-          description: Not allowed for this role or account status
+          description: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Not allowed for this role or account status
-                code: FORBIDDEN
+                message: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
+                code: PARENT_LINK_REQUIRED
   /student/achievements:
     get:
       tags:
@@ -3462,7 +3483,7 @@ paths:
       description: |-
         Allowed roles: student.
 
-        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+        Students in pending_parent_link status (limited link_only token) receive 403 PARENT_LINK_REQUIRED.
       x-roles:
         - student
       responses:
@@ -3494,15 +3515,15 @@ paths:
                 message: Missing or invalid access token
                 code: UNAUTHORIZED
         '403':
-          description: Not allowed for this role or account status
+          description: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Not allowed for this role or account status
-                code: FORBIDDEN
+                message: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
+                code: PARENT_LINK_REQUIRED
   /achievements:
     get:
       tags:
@@ -3512,7 +3533,7 @@ paths:
       description: |-
         Allowed roles: student, parent, admin.
 
-        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+        Students in pending_parent_link status (limited link_only token) receive 403 PARENT_LINK_REQUIRED.
       x-roles:
         - student
         - parent
@@ -3546,15 +3567,15 @@ paths:
                 message: Missing or invalid access token
                 code: UNAUTHORIZED
         '403':
-          description: Not allowed for this role or account status
+          description: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Not allowed for this role or account status
-                code: FORBIDDEN
+                message: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
+                code: PARENT_LINK_REQUIRED
   /diagnostics/current:
     get:
       tags:
@@ -3564,7 +3585,7 @@ paths:
       description: |-
         Allowed roles: student.
 
-        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+        Students in pending_parent_link status (limited link_only token) receive 403 PARENT_LINK_REQUIRED.
       x-roles:
         - student
       parameters:
@@ -3613,15 +3634,15 @@ paths:
                 message: Missing or invalid access token
                 code: UNAUTHORIZED
         '403':
-          description: Not allowed for this role or account status
+          description: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Not allowed for this role or account status
-                code: FORBIDDEN
+                message: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
+                code: PARENT_LINK_REQUIRED
   /diagnostics/sessions:
     post:
       tags:
@@ -3631,7 +3652,7 @@ paths:
       description: |-
         Allowed roles: student.
 
-        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+        Students in pending_parent_link status (limited link_only token) receive 403 PARENT_LINK_REQUIRED.
       x-roles:
         - student
       requestBody:
@@ -3677,15 +3698,15 @@ paths:
                 message: Missing or invalid access token
                 code: UNAUTHORIZED
         '403':
-          description: Not allowed for this role or account status
+          description: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Not allowed for this role or account status
-                code: FORBIDDEN
+                message: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
+                code: PARENT_LINK_REQUIRED
         '409':
           description: A diagnostic session is already in progress
           content:
@@ -3705,7 +3726,7 @@ paths:
       description: |-
         Allowed roles: student.
 
-        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+        Students in pending_parent_link status (limited link_only token) receive 403 PARENT_LINK_REQUIRED.
       x-roles:
         - student
       parameters:
@@ -3755,15 +3776,15 @@ paths:
                 message: Missing or invalid access token
                 code: UNAUTHORIZED
         '403':
-          description: Not allowed for this role or account status
+          description: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Not allowed for this role or account status
-                code: FORBIDDEN
+                message: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
+                code: PARENT_LINK_REQUIRED
         '404':
           description: Resource not found
           content:
@@ -3782,7 +3803,7 @@ paths:
       description: |-
         Allowed roles: student.
 
-        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+        Students in pending_parent_link status (limited link_only token) receive 403 PARENT_LINK_REQUIRED.
       x-roles:
         - student
       parameters:
@@ -3838,15 +3859,15 @@ paths:
                 message: Missing or invalid access token
                 code: UNAUTHORIZED
         '403':
-          description: Not allowed for this role or account status
+          description: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Not allowed for this role or account status
-                code: FORBIDDEN
+                message: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
+                code: PARENT_LINK_REQUIRED
         '404':
           description: Resource not found
           content:
@@ -3878,7 +3899,7 @@ paths:
 
         Allowed roles: student.
 
-        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+        Students in pending_parent_link status (limited link_only token) receive 403 PARENT_LINK_REQUIRED.
       x-roles:
         - student
       parameters:
@@ -3928,15 +3949,15 @@ paths:
                 message: Missing or invalid access token
                 code: UNAUTHORIZED
         '403':
-          description: Not allowed for this role or account status
+          description: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Not allowed for this role or account status
-                code: FORBIDDEN
+                message: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
+                code: PARENT_LINK_REQUIRED
         '404':
           description: Resource not found
           content:
@@ -3966,7 +3987,7 @@ paths:
       description: |-
         Allowed roles: student.
 
-        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+        Students in pending_parent_link status (limited link_only token) receive 403 PARENT_LINK_REQUIRED.
       x-roles:
         - student
       parameters:
@@ -4066,7 +4087,7 @@ paths:
       description: |-
         Allowed roles: student.
 
-        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+        Students in pending_parent_link status (limited link_only token) receive 403 PARENT_LINK_REQUIRED.
       x-roles:
         - student
       parameters:
@@ -4146,7 +4167,7 @@ paths:
 
         Allowed roles: student.
 
-        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+        Students in pending_parent_link status (limited link_only token) receive 403 PARENT_LINK_REQUIRED.
       x-roles:
         - student
       requestBody:
@@ -4222,7 +4243,7 @@ paths:
 
         Allowed roles: student.
 
-        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+        Students in pending_parent_link status (limited link_only token) receive 403 PARENT_LINK_REQUIRED.
       x-roles:
         - student
       parameters:
@@ -4318,7 +4339,7 @@ paths:
 
         Allowed roles: student.
 
-        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+        Students in pending_parent_link status (limited link_only token) receive 403 PARENT_LINK_REQUIRED.
       x-roles:
         - student
       parameters:
@@ -4374,15 +4395,15 @@ paths:
                 message: Missing or invalid access token
                 code: UNAUTHORIZED
         '403':
-          description: Not allowed for this role or account status
+          description: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Not allowed for this role or account status
-                code: FORBIDDEN
+                message: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
+                code: PARENT_LINK_REQUIRED
         '404':
           description: Resource not found
           content:
@@ -4412,7 +4433,7 @@ paths:
       description: |-
         Allowed roles: student.
 
-        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+        Students in pending_parent_link status (limited link_only token) receive 403 PARENT_LINK_REQUIRED.
       x-roles:
         - student
       parameters:
@@ -4464,15 +4485,15 @@ paths:
                 message: Missing or invalid access token
                 code: UNAUTHORIZED
         '403':
-          description: Not allowed for this role or account status
+          description: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Not allowed for this role or account status
-                code: FORBIDDEN
+                message: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
+                code: PARENT_LINK_REQUIRED
         '404':
           description: Resource not found
           content:
@@ -4493,7 +4514,7 @@ paths:
 
         Allowed roles: student.
 
-        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+        Students in pending_parent_link status (limited link_only token) receive 403 PARENT_LINK_REQUIRED.
       x-roles:
         - student
       parameters:
@@ -4549,15 +4570,15 @@ paths:
                 message: Missing or invalid access token
                 code: UNAUTHORIZED
         '403':
-          description: Not allowed for this role or account status
+          description: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Not allowed for this role or account status
-                code: FORBIDDEN
+                message: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
+                code: PARENT_LINK_REQUIRED
         '404':
           description: Resource not found
           content:
@@ -4577,7 +4598,7 @@ paths:
       description: |-
         Allowed roles: student.
 
-        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+        Students in pending_parent_link status (limited link_only token) receive 403 PARENT_LINK_REQUIRED.
       x-roles:
         - student
       responses:
@@ -4609,15 +4630,15 @@ paths:
                 message: Missing or invalid access token
                 code: UNAUTHORIZED
         '403':
-          description: Not allowed for this role or account status
+          description: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Not allowed for this role or account status
-                code: FORBIDDEN
+                message: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
+                code: PARENT_LINK_REQUIRED
   /student/recommendations/{recommendationId}/respond:
     post:
       tags:
@@ -4627,7 +4648,7 @@ paths:
       description: |-
         Allowed roles: student.
 
-        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+        Students in pending_parent_link status (limited link_only token) receive 403 PARENT_LINK_REQUIRED.
       x-roles:
         - student
       parameters:
@@ -4683,15 +4704,15 @@ paths:
                 message: Missing or invalid access token
                 code: UNAUTHORIZED
         '403':
-          description: Not allowed for this role or account status
+          description: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Not allowed for this role or account status
-                code: FORBIDDEN
+                message: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
+                code: PARENT_LINK_REQUIRED
         '404':
           description: Resource not found
           content:
@@ -4711,7 +4732,7 @@ paths:
       description: |-
         Allowed roles: student, parent, admin.
 
-        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+        Students in pending_parent_link status (limited link_only token) receive 403 PARENT_LINK_REQUIRED.
       x-roles:
         - student
         - parent
@@ -4745,15 +4766,15 @@ paths:
                 message: Missing or invalid access token
                 code: UNAUTHORIZED
         '403':
-          description: Not allowed for this role or account status
+          description: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Not allowed for this role or account status
-                code: FORBIDDEN
+                message: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
+                code: PARENT_LINK_REQUIRED
   /curriculum/domains/{domainId}/competencies:
     get:
       tags:
@@ -4763,7 +4784,7 @@ paths:
       description: |-
         Allowed roles: student, parent, admin.
 
-        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+        Students in pending_parent_link status (limited link_only token) receive 403 PARENT_LINK_REQUIRED.
       x-roles:
         - student
         - parent
@@ -4817,15 +4838,15 @@ paths:
                 message: Missing or invalid access token
                 code: UNAUTHORIZED
         '403':
-          description: Not allowed for this role or account status
+          description: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Not allowed for this role or account status
-                code: FORBIDDEN
+                message: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
+                code: PARENT_LINK_REQUIRED
         '404':
           description: Resource not found
           content:
@@ -4845,7 +4866,7 @@ paths:
       description: |-
         Allowed roles: student, parent, admin.
 
-        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+        Students in pending_parent_link status (limited link_only token) receive 403 PARENT_LINK_REQUIRED.
       x-roles:
         - student
         - parent
@@ -4921,15 +4942,15 @@ paths:
                 message: Missing or invalid access token
                 code: UNAUTHORIZED
         '403':
-          description: Not allowed for this role or account status
+          description: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Not allowed for this role or account status
-                code: FORBIDDEN
+                message: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
+                code: PARENT_LINK_REQUIRED
   /curriculum/skills/{skillId}:
     get:
       tags:
@@ -4939,7 +4960,7 @@ paths:
       description: |-
         Allowed roles: student, parent, admin.
 
-        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+        Students in pending_parent_link status (limited link_only token) receive 403 PARENT_LINK_REQUIRED.
       x-roles:
         - student
         - parent
@@ -4991,15 +5012,15 @@ paths:
                 message: Missing or invalid access token
                 code: UNAUTHORIZED
         '403':
-          description: Not allowed for this role or account status
+          description: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Not allowed for this role or account status
-                code: FORBIDDEN
+                message: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
+                code: PARENT_LINK_REQUIRED
         '404':
           description: Resource not found
           content:
@@ -5019,7 +5040,7 @@ paths:
       description: |-
         Allowed roles: student, parent, admin.
 
-        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+        Students in pending_parent_link status (limited link_only token) receive 403 PARENT_LINK_REQUIRED.
       x-roles:
         - student
         - parent
@@ -5104,15 +5125,15 @@ paths:
                 message: Missing or invalid access token
                 code: UNAUTHORIZED
         '403':
-          description: Not allowed for this role or account status
+          description: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Not allowed for this role or account status
-                code: FORBIDDEN
+                message: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
+                code: PARENT_LINK_REQUIRED
   /curriculum/lessons/{lessonId}:
     get:
       tags:
@@ -5122,7 +5143,7 @@ paths:
       description: |-
         Allowed roles: student, parent, admin.
 
-        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+        Students in pending_parent_link status (limited link_only token) receive 403 PARENT_LINK_REQUIRED.
       x-roles:
         - student
         - parent
@@ -5204,7 +5225,7 @@ paths:
 
         Allowed roles: student.
 
-        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+        Students in pending_parent_link status (limited link_only token) receive 403 PARENT_LINK_REQUIRED.
       x-roles:
         - student
       parameters:
@@ -5260,15 +5281,15 @@ paths:
                 message: Missing or invalid access token
                 code: UNAUTHORIZED
         '403':
-          description: Not allowed for this role or account status
+          description: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Not allowed for this role or account status
-                code: FORBIDDEN
+                message: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
+                code: PARENT_LINK_REQUIRED
         '404':
           description: Resource not found
           content:
@@ -5938,7 +5959,7 @@ paths:
 
         Allowed roles: parent, student.
 
-        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+        Students in pending_parent_link status (limited link_only token) receive 403 PARENT_LINK_REQUIRED.
       x-roles:
         - parent
         - student
@@ -5971,15 +5992,15 @@ paths:
                 message: Missing or invalid access token
                 code: UNAUTHORIZED
         '403':
-          description: Not allowed for this role or account status
+          description: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Not allowed for this role or account status
-                code: FORBIDDEN
+                message: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
+                code: PARENT_LINK_REQUIRED
     post:
       tags:
         - Subscriptions & Privacy
@@ -6059,7 +6080,7 @@ paths:
       description: |-
         Allowed roles: parent, student.
 
-        Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.
+        Students in pending_parent_link status (limited link_only token) receive 403 PARENT_LINK_REQUIRED.
       x-roles:
         - parent
         - student
@@ -6110,15 +6131,15 @@ paths:
                 message: Missing or invalid access token
                 code: UNAUTHORIZED
         '403':
-          description: Not allowed for this role or account status
+          description: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Not allowed for this role or account status
-                code: FORBIDDEN
+                message: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
+                code: PARENT_LINK_REQUIRED
         '404':
           description: Resource not found
           content:
@@ -6478,7 +6499,10 @@ paths:
         - Admin
       summary: Update a user's role or account status
       operationId: patchAdminUsersByUserId
-      description: 'Allowed roles: admin.'
+      description: |-
+        Setting account_status = suspended revokes all refresh tokens of the user immediately.
+
+        Allowed roles: admin.
       x-roles:
         - admin
       parameters:
