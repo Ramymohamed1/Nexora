@@ -2,6 +2,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import yaml from 'js-yaml';
 
+/**
+ * Nexora API contract generator.
+ * Source of truth: agreed ERD + class diagram + nexora_schema.sql.
+ *
+ * OPEN DECISIONS (pending team leader) - written as ASSUMPTIONS, easy to change:
+ *  A1. Refresh tokens: stateless JWT (no refresh_token table exists in the schema).
+ *  A2. A student in `pending_parent_link` CAN log in, with access limited to the
+ *      endpoints marked `x-allowed-while-pending: true`; everything else -> 403
+ *      ACCOUNT_PENDING_PARENT_LINK.
+ *  A3. Link-code lifetime is not fixed: clients must rely on `expires_at`.
+ */
+
 type SchemaObj = Record<string, unknown>;
 
 const ref = (name: string): SchemaObj => ({ $ref: `#/components/schemas/${name}` });
@@ -33,11 +45,9 @@ const obj = (
   return schema;
 };
 
-const ok = (data: SchemaObj): SchemaObj =>
-  obj({
-    success: { type: 'boolean', const: true },
-    data,
-  });
+const ok = (data: SchemaObj): SchemaObj => obj({ success: { type: 'boolean', const: true }, data });
+const okPage = (items: SchemaObj): SchemaObj =>
+  obj({ success: { type: 'boolean', const: true }, data: arr(items), meta: ref('PageMeta') });
 
 const enumType = (...values: string[]): SchemaObj => ({ type: 'string', enum: values });
 const bilingReq = (base: string): Record<string, SchemaObj> => ({
@@ -49,8 +59,51 @@ const bilingOpt = (base: string): Record<string, SchemaObj> => ({
   [`${base}_en`]: nullable(str()),
 });
 
+const ERROR_CODES = [
+  'VALIDATION_ERROR',
+  'UNAUTHORIZED',
+  'FORBIDDEN',
+  'NOT_FOUND',
+  'INVALID_CREDENTIALS',
+  'ACCOUNT_SUSPENDED',
+  'ACCOUNT_PENDING_PARENT_LINK',
+  'USERNAME_TAKEN',
+  'EMAIL_TAKEN',
+  'AGE_OUT_OF_RANGE',
+  'CODE_INVALID',
+  'CODE_EXPIRED',
+  'CODE_NOT_APPROVED',
+  'CODE_ATTEMPTS_EXCEEDED',
+  'PARENT_LIMIT_REACHED',
+  'LINK_ALREADY_EXISTS',
+  'NOT_LINKED',
+  'HINTS_NOT_ALLOWED',
+  'NO_MORE_HINTS',
+  'ATTEMPT_ALREADY_SUBMITTED',
+  'PREREQUISITES_NOT_MET',
+  'PREMIUM_REQUIRED',
+  'SUBSCRIPTION_ALREADY_ACTIVE',
+  'PREREQUISITE_CYCLE',
+  'LESSON_NOT_PUBLISHABLE',
+  'RATE_LIMITED',
+];
+
+const activityProps = (payloadDescription: string): Record<string, SchemaObj> => ({
+  id: INT_ID,
+  lesson_id: nullable(INT_ID),
+  skill_id: INT_ID,
+  type: ref('ActivityType'),
+  question_set: ref('QuestionSet'),
+  simulation_template: nullable(str({ maxLength: 10 })),
+  variant_number: int({ minimum: 1 }),
+  difficulty: nullable(ref('ActivityDifficulty')),
+  ...bilingOpt('title'),
+  is_published: bool(),
+  payload_json: nullable({ ...ANY_OBJ, description: payloadDescription }),
+});
+
 const schemas: Record<string, SchemaObj> = {
-  // Enums aligned with Nexora PostgreSQL Schema & SRS
+  // ---------- Enums (aligned with the PostgreSQL CHECK constraints) ----------
   UserRole: enumType('student', 'parent', 'admin'),
   AccountStatus: enumType('pending_parent_link', 'active', 'suspended'),
   PreferredLanguage: enumType('ar', 'en'),
@@ -96,17 +149,25 @@ const schemas: Record<string, SchemaObj> = {
     'none'
   ),
   OutcomeStatus: enumType('pending', 'accepted', 'declined', 'completed'),
+  ErrorCode: enumType(...ERROR_CODES),
 
-  // Error & Auth
+  // ---------- Common ----------
   Error: obj(
     {
       success: { type: 'boolean', const: false },
       message: str(),
-      code: str(),
+      code: ref('ErrorCode'),
       details: arr(obj({ field: str(), message: str() })),
     },
     ['success', 'message', 'code']
   ),
+  PageMeta: obj({
+    page: int({ minimum: 1 }),
+    limit: int({ minimum: 1, maximum: 100 }),
+    total: int({ minimum: 0 }),
+  }),
+
+  // ---------- Auth ----------
   User: obj({
     id: INT_ID,
     username: str({ maxLength: 50 }),
@@ -121,20 +182,25 @@ const schemas: Record<string, SchemaObj> = {
     {
       role: { type: 'string', const: 'student' },
       username: str({ minLength: 3, maxLength: 50 }),
-      password: str({ minLength: 8, maxLength: 255 }),
+      password: str({ minLength: 8, maxLength: 72 }),
       display_name: str({ maxLength: 100 }),
       birth_date: DATE,
-      guardian_email: str({ format: 'email', description: 'Required when student is under 13' }),
+      parent_email: str({
+        format: 'email',
+        description:
+          "Parent's email (stored lowercase). The link code and the website link are sent to it automatically.",
+      }),
       preferred_language: ref('PreferredLanguage'),
     },
-    ['role', 'username', 'password', 'display_name', 'birth_date']
+    ['role', 'username', 'password', 'display_name', 'birth_date', 'parent_email'],
+    'Student age computed from birth_date must be between 10 and 18, otherwise 422 AGE_OUT_OF_RANGE.'
   ),
   RegisterParentRequest: obj(
     {
       role: { type: 'string', const: 'parent' },
       username: str({ minLength: 3, maxLength: 50 }),
       email: str({ format: 'email' }),
-      password: str({ minLength: 8, maxLength: 255 }),
+      password: str({ minLength: 8, maxLength: 72 }),
       display_name: str({ maxLength: 100 }),
       phone: str({ maxLength: 30 }),
       preferred_language: ref('PreferredLanguage'),
@@ -152,24 +218,28 @@ const schemas: Record<string, SchemaObj> = {
     },
   },
   LoginRequest: obj({
-    identifier: str({ description: 'Username or email' }),
+    identifier: str({ description: 'Students: username. Parents/admins: username or email.' }),
     password: str(),
   }),
   RefreshRequest: obj({ refreshToken: str() }),
   AuthResponse: obj({
-    accessToken: nullable(str()),
-    refreshToken: nullable(str()),
+    accessToken: str(),
+    refreshToken: str(),
     user: ref('User'),
   }),
-  PasswordResetRequest: obj({ email: str({ format: 'email' }) }),
+  PasswordResetRequest: obj({
+    username: str({
+      description: "For students the code is sent to the parent's email; for parents/admins to their own email.",
+    }),
+  }),
   PasswordResetConfirm: obj({
-    email: str({ format: 'email' }),
+    username: str(),
     code: str(),
-    newPassword: str({ minLength: 8, maxLength: 255 }),
+    newPassword: str({ minLength: 8, maxLength: 72 }),
   }),
   UpdateLanguageRequest: obj({ preferred_language: ref('PreferredLanguage') }),
 
-  // Student, Parent, Linking, Subscriptions, Privacy
+  // ---------- Profiles ----------
   StudentProfile: obj({
     id: INT_ID,
     user_id: INT_ID,
@@ -198,15 +268,26 @@ const schemas: Record<string, SchemaObj> = {
     display_name: str({ maxLength: 100 }),
     phone: nullable(str({ maxLength: 30 })),
   }),
-  GenerateLinkCodeRequest: obj({ parent_email: str({ format: 'email' }) }),
-  LinkCodeResponse: obj({
-    id: INT_ID,
-    code: str({ description: 'Valid 15 minutes, single-use' }),
+  UpdateParentProfileRequest: obj(
+    { display_name: str({ maxLength: 100 }), phone: nullable(str({ maxLength: 30 })) },
+    []
+  ),
+  ResetChildPasswordRequest: obj({ new_password: str({ minLength: 8, maxLength: 72 }) }),
+
+  // ---------- Parent <-> student linking ----------
+  ParentLinkInvitationRequest: obj({
+    parent_email: str({ format: 'email', description: 'Parent email (lowercase). Replaces any open code for the same email.' }),
+  }),
+  ParentLinkInvitation: obj({
     parent_email: str({ format: 'email' }),
     expires_at: TS,
     created_at: TS,
+  }, ['parent_email', 'expires_at', 'created_at'], 'The code itself is never returned; it is only emailed to the parent.'),
+  ApproveLinkCodeRequest: obj({ code: str({ description: 'Code received by email' }) }),
+  ConfirmLinkCodeRequest: obj({
+    code: str({ description: 'Code the parent shared with the student' }),
+    confirm: bool({ description: 'true = student confirms (yes) and the link becomes active; false = reject' }),
   }),
-  SubmitLinkCodeRequest: obj({ code: str() }),
   ParentStudentLink: obj({
     id: INT_ID,
     parent_id: INT_ID,
@@ -219,11 +300,8 @@ const schemas: Record<string, SchemaObj> = {
     revoked_at: nullable(TS),
     revoked_by: nullable(ref('RevokedBy')),
   }),
-  RespondLinkRequest: obj({ action: enumType('approve', 'reject') }),
-  GuardianConsentRequest: obj({
-    student_id: INT_ID,
-    decision: enumType('granted', 'refused'),
-  }),
+
+  // ---------- Subscriptions & privacy ----------
   Subscription: obj({
     id: INT_ID,
     student_id: INT_ID,
@@ -255,19 +333,9 @@ const schemas: Record<string, SchemaObj> = {
   }),
   CreateDeletionRequest: obj({ student_id: INT_ID }),
 
-  // Curriculum, Lessons, Activities, Attempts, Mastery, Recommendations
-  Domain: obj({
-    id: INT_ID,
-    code: str({ maxLength: 50, example: 'HW' }),
-    ...bilingReq('title'),
-    order_index: int(),
-  }),
-  Competency: obj({
-    id: INT_ID,
-    domain_id: INT_ID,
-    ...bilingReq('title'),
-    order_index: int(),
-  }),
+  // ---------- Curriculum ----------
+  Domain: obj({ id: INT_ID, code: str({ maxLength: 50, example: 'HW' }), ...bilingReq('title'), order_index: int() }),
+  Competency: obj({ id: INT_ID, domain_id: INT_ID, ...bilingReq('title'), order_index: int() }),
   SkillPrerequisite: obj({
     skill_id: INT_ID,
     prerequisite_skill_id: INT_ID,
@@ -325,10 +393,7 @@ const schemas: Record<string, SchemaObj> = {
     updated_at: TS,
   }),
   UpdateLessonProgressRequest: obj(
-    {
-      content_completed: bool(),
-      practical_completed: bool(),
-    },
+    { content_completed: bool(), practical_completed: bool() },
     []
   ),
   ActivityHint: obj({
@@ -337,19 +402,19 @@ const schemas: Record<string, SchemaObj> = {
     hint_order: int({ minimum: 1, maximum: 3 }),
     ...bilingReq('hint_text'),
   }),
-  Activity: obj({
-    id: INT_ID,
-    lesson_id: nullable(INT_ID),
-    skill_id: INT_ID,
-    type: ref('ActivityType'),
-    question_set: ref('QuestionSet'),
-    simulation_template: nullable(str({ maxLength: 10 })),
-    variant_number: int({ minimum: 1 }),
-    difficulty: nullable(ref('ActivityDifficulty')),
-    ...bilingOpt('title'),
-    is_published: bool(),
-    payload_json: nullable(ANY_OBJ),
-  }),
+  // Student-facing: the answer key is removed from payload_json by the backend.
+  StudentActivity: obj(
+    activityProps('Question text, options and media only. The answer key is NEVER included.'),
+    ['id', 'lesson_id', 'skill_id', 'type', 'question_set', 'simulation_template', 'variant_number', 'difficulty', 'title_ar', 'title_en', 'is_published', 'payload_json']
+  ),
+  // Admin-facing: full payload including the answer key.
+  Activity: obj(
+    activityProps('Full payload including the answer key (admin only).'),
+    ['id', 'lesson_id', 'skill_id', 'type', 'question_set', 'simulation_template', 'variant_number', 'difficulty', 'title_ar', 'title_en', 'is_published', 'payload_json']
+  ),
+  Misconception: obj({ id: INT_ID, skill_id: INT_ID, code: str({ maxLength: 50 }), ...bilingReq('description') }),
+
+  // ---------- Diagnostic / attempts / mastery ----------
   DiagnosticSession: obj({
     id: INT_ID,
     student_id: INT_ID,
@@ -360,14 +425,8 @@ const schemas: Record<string, SchemaObj> = {
     started_at: TS,
     completed_at: nullable(TS),
   }),
-  SubmitDiagnosticRequest: obj(
-    {
-      form: str({ maxLength: 20 }),
-      answers_json: ANY_OBJ,
-      complete: bool(),
-    },
-    ['form', 'answers_json']
-  ),
+  StartDiagnosticRequest: obj({ form: str({ maxLength: 20, description: 'Test form (e.g. T1/T2). Chosen by the server when omitted.' }) }, []),
+  SaveDiagnosticAnswersRequest: obj({ answers_json: ANY_OBJ }),
   Attempt: obj({
     id: BIG_ID,
     student_id: INT_ID,
@@ -384,22 +443,19 @@ const schemas: Record<string, SchemaObj> = {
     student_answer: nullable(ANY_OBJ),
     created_at: TS,
   }),
-  CreateAttemptRequest: obj(
+  StartAttemptRequest: obj({ activity_id: INT_ID }),
+  SubmitAttemptRequest: obj(
     {
-      activity_id: INT_ID,
       student_answer: ANY_OBJ,
       mistakes_count: int({ minimum: 0 }),
       time_spent_sec: int({ minimum: 0 }),
       step_accuracy: num({ minimum: 0, maximum: 1 }),
     },
-    ['activity_id', 'student_answer']
+    ['student_answer']
   ),
   RequestHintRequest: obj(
-    {
-      attempt_id: BIG_ID,
-      hint_order: int({ minimum: 1, maximum: 3 }),
-    },
-    ['attempt_id']
+    { hint_order: int({ minimum: 1, maximum: 3, description: 'Defaults to the next unopened hint' }) },
+    []
   ),
   SkillMastery: obj({
     id: INT_ID,
@@ -427,13 +483,7 @@ const schemas: Record<string, SchemaObj> = {
     detected_at: TS,
     resolved_at: nullable(TS),
   }),
-  ChallengeAttemptRequest: obj(
-    {
-      form: str({ maxLength: 20 }),
-      answers_json: ANY_OBJ,
-    },
-    ['answers_json']
-  ),
+  ChallengeAttemptRequest: obj({ form: str({ maxLength: 20 }), answers_json: ANY_OBJ }, ['answers_json']),
   ChallengeAttempt: obj({
     id: INT_ID,
     student_id: INT_ID,
@@ -467,10 +517,7 @@ const schemas: Record<string, SchemaObj> = {
     responded_at: nullable(TS),
   }),
   RespondRecommendationRequest: obj(
-    {
-      outcome_status: enumType('accepted', 'declined', 'completed'),
-      unseen: bool(),
-    },
+    { outcome_status: enumType('accepted', 'declined', 'completed'), unseen: bool() },
     ['outcome_status']
   ),
   Achievement: obj({
@@ -493,15 +540,18 @@ const schemas: Record<string, SchemaObj> = {
     },
     ['id', 'student_id', 'achievement_id', 'skill_id', 'domain_id', 'repeat_no', 'awarded_at']
   ),
+  AttemptResult: obj({
+    attempt: ref('Attempt'),
+    skill_mastery: ref('SkillMastery'),
+    detected_misconceptions: arr(ref('Misconception')),
+    achievements_awarded: arr(ref('StudentAchievement')),
+    next_recommendation: nullable(ref('Recommendation')),
+  }),
 
-  // Admin
-  AdminUpdateUserRequest: obj(
-    {
-      role: ref('UserRole'),
-      account_status: ref('AccountStatus'),
-    },
-    []
-  ),
+  // ---------- Admin ----------
+  AdminUpdateUserRequest: obj({ role: ref('UserRole'), account_status: ref('AccountStatus') }, []),
+  UpsertDomainRequest: obj({ code: str({ maxLength: 50 }), ...bilingReq('title'), order_index: int() }, ['code', 'title_ar', 'title_en']),
+  UpsertCompetencyRequest: obj({ domain_id: INT_ID, ...bilingReq('title'), order_index: int() }, ['domain_id', 'title_ar', 'title_en']),
   UpsertSkillRequest: obj(
     {
       competency_id: INT_ID,
@@ -520,12 +570,7 @@ const schemas: Record<string, SchemaObj> = {
     ['competency_id', 'code', 'title_ar', 'title_en']
   ),
   SetPrerequisitesRequest: obj({
-    prerequisites: arr(
-      obj({
-        prerequisite_skill_id: INT_ID,
-        requirement_type: ref('RequirementType'),
-      })
-    ),
+    prerequisites: arr(obj({ prerequisite_skill_id: INT_ID, requirement_type: ref('RequirementType') })),
   }),
   UpsertLessonRequest: obj(
     {
@@ -538,13 +583,7 @@ const schemas: Record<string, SchemaObj> = {
       is_premium: bool(),
       is_published: bool(),
       order_index: int(),
-      skills: arr(
-        obj({
-          skill_id: INT_ID,
-          role_in_lesson: ref('LessonSkillRole'),
-          weight: num({ minimum: 0, maximum: 1 }),
-        })
-      ),
+      skills: arr(obj({ skill_id: INT_ID, role_in_lesson: ref('LessonSkillRole'), weight: num({ minimum: 0, maximum: 1 }) })),
     },
     ['domain_id', 'unit', 'code', 'title_ar', 'title_en']
   ),
@@ -554,14 +593,33 @@ const schemas: Record<string, SchemaObj> = {
       skill_id: INT_ID,
       type: ref('ActivityType'),
       question_set: ref('QuestionSet'),
-      simulation_template: str({ maxLength: 10 }),
+      simulation_template: str({ maxLength: 10, description: 'Required when type = simulation' }),
       variant_number: int({ minimum: 1 }),
       difficulty: ref('ActivityDifficulty'),
       ...bilingOpt('title'),
       is_published: bool(),
       payload_json: ANY_OBJ,
     },
-    ['skill_id', 'type', 'question_set']
+    ['skill_id', 'type', 'question_set'],
+    'lesson_id may be null only when question_set is diagnostic or challenge.'
+  ),
+  UpsertHintsRequest: obj({
+    hints: {
+      type: 'array',
+      maxItems: 3,
+      items: obj({ hint_order: int({ minimum: 1, maximum: 3 }), ...bilingReq('hint_text') }),
+    },
+  }),
+  UpsertMisconceptionRequest: obj(
+    { skill_id: INT_ID, code: str({ maxLength: 50 }), ...bilingReq('description') },
+    ['skill_id', 'code', 'description_ar', 'description_en']
+  ),
+  SetActivityMisconceptionsRequest: obj({
+    mappings: arr(obj({ misconception_id: INT_ID, trigger_ref: str({ maxLength: 100, description: 'Wrong option or action id' }) })),
+  }),
+  UpsertAchievementRequest: obj(
+    { code: str({ maxLength: 50 }), ...bilingReq('title'), ...bilingOpt('description'), is_repeatable: bool() },
+    ['code', 'title_ar', 'title_en']
   ),
   AuditLog: obj({
     id: BIG_ID,
@@ -574,6 +632,9 @@ const schemas: Record<string, SchemaObj> = {
   }),
 };
 
+// ---------------------------------------------------------------------
+// Paths
+// ---------------------------------------------------------------------
 const pathParam = (name: string, schema: SchemaObj = INT_ID, description = 'Resource identifier') => ({
   name,
   in: 'path',
@@ -581,7 +642,6 @@ const pathParam = (name: string, schema: SchemaObj = INT_ID, description = 'Reso
   description,
   schema,
 });
-
 const queryParam = (name: string, schema: SchemaObj, description?: string) => ({
   name,
   in: 'query',
@@ -589,148 +649,672 @@ const queryParam = (name: string, schema: SchemaObj, description?: string) => ({
   schema,
   ...(description ? { description } : {}),
 });
+const PAGE_PARAMS = [
+  queryParam('page', int({ minimum: 1, default: 1 })),
+  queryParam('limit', int({ minimum: 1, maximum: 100, default: 20 })),
+];
+
+type Role = 'student' | 'parent' | 'admin';
+const S: Role[] = ['student'];
+const P: Role[] = ['parent'];
+const A: Role[] = ['admin'];
+
+const ERROR_TEXT: Record<string, string> = {
+  '400': 'Validation error (code VALIDATION_ERROR)',
+  '401': 'Missing or invalid access token',
+  '403': 'Not allowed for this role or account status',
+  '404': 'Resource not found',
+  '409': 'Conflict with current state',
+  '410': 'Code or request expired',
+  '422': 'Business rule violated',
+  '429': 'Too many attempts',
+};
 
 interface AddOptions {
   body?: SchemaObj;
+  bodyExamples?: Record<string, unknown>;
   resp?: SchemaObj;
   params?: SchemaObj[];
   isPublic?: boolean;
   success?: string;
+  roles?: Role[];
+  page?: boolean;
+  pendingOk?: boolean;
+  description?: string;
+  errors?: Record<string, string>;
 }
 
 const paths: Record<string, Record<string, SchemaObj>> = {};
+const usedOperationIds = new Set<string>();
+
+const operationId = (method: string, routePath: string): string => {
+  const words = routePath
+    .split('/')
+    .filter(Boolean)
+    .map((seg) =>
+      seg.startsWith('{')
+        ? 'By' + seg.slice(1, -1).replace(/^./, (c) => c.toUpperCase())
+        : seg.replace(/[-_](.)/g, (_m, c: string) => c.toUpperCase()).replace(/^./, (c) => c.toUpperCase())
+    );
+  return method + words.join('');
+};
+
 const add = (
   routePath: string,
   method: string,
   tag: string,
   summary: string,
-  { body, resp, params, isPublic = false, success = '200' }: AddOptions = {}
+  {
+    body,
+    bodyExamples,
+    resp,
+    params,
+    isPublic = false,
+    success = '200',
+    roles,
+    page = false,
+    pendingOk = false,
+    description,
+    errors = {},
+  }: AddOptions = {}
 ) => {
-  const op: SchemaObj = { tags: [tag], summary };
-  if (params) op.parameters = params;
-  if (body) op.requestBody = { required: true, content: { 'application/json': { schema: body } } };
-  op.responses = {
+  const opId = operationId(method, routePath);
+  if (usedOperationIds.has(opId)) throw new Error(`Duplicate operationId: ${opId}`);
+  usedOperationIds.add(opId);
+
+  const op: SchemaObj = { tags: [tag], summary, operationId: opId };
+  const notes: string[] = [];
+  if (description) notes.push(description);
+  if (roles) notes.push(`Allowed roles: ${roles.join(', ')}.`);
+  if (roles?.includes('student') && !pendingOk) {
+    notes.push('Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.');
+  }
+  if (pendingOk) notes.push('Also available while the student is in pending_parent_link status.');
+  if (notes.length) op.description = notes.join('\n\n');
+  if (roles) op['x-roles'] = roles;
+  if (pendingOk) op['x-allowed-while-pending'] = true;
+
+  const allParams = [...(params ?? []), ...(page ? PAGE_PARAMS : [])];
+  if (allParams.length) op.parameters = allParams;
+  if (body) {
+    const media: SchemaObj = { schema: body };
+    if (bodyExamples) {
+      media.examples = Object.fromEntries(
+        Object.entries(bodyExamples).map(([k, v]) => [k, { value: v }])
+      );
+    }
+    op.requestBody = { required: true, content: { 'application/json': media } };
+  }
+
+  const hasPathParams = routePath.includes('{');
+  const codes = new Set<string>();
+  if (body || allParams.length) codes.add('400');
+  if (!isPublic) codes.add('401');
+  if (roles) codes.add('403');
+  if (hasPathParams) codes.add('404');
+  Object.keys(errors).forEach((c) => codes.add(c));
+
+  const responses: Record<string, SchemaObj> = {
     [success]: resp
       ? { description: 'Success', content: { 'application/json': { schema: resp } } }
       : { description: 'Success' },
-    400: { description: 'Validation or business rule error', content: { 'application/json': { schema: ref('Error') } } },
-    401: { description: 'Unauthorized', content: { 'application/json': { schema: ref('Error') } } },
-    403: { description: 'Forbidden', content: { 'application/json': { schema: ref('Error') } } },
-    404: { description: 'Not Found', content: { 'application/json': { schema: ref('Error') } } },
   };
+  [...codes].sort().forEach((c) => {
+    responses[c] = {
+      description: errors[c] ?? ERROR_TEXT[c] ?? 'Error',
+      content: { 'application/json': { schema: ref('Error') } },
+    };
+  });
+  op.responses = responses;
   if (isPublic) op.security = [];
+
   paths[routePath] = paths[routePath] || {};
   paths[routePath][method] = op;
 };
 
-// System & Auth
+// ===== System & Auth =====
 add('/health', 'get', 'System', 'Health check', { isPublic: true, resp: ok(obj({ status: str({ example: 'ok' }) })) });
-add('/auth/register', 'post', 'Auth', 'Register student or parent account', { isPublic: true, success: '201', body: ref('RegisterRequest'), resp: ok(ref('AuthResponse')) });
-add('/auth/login', 'post', 'Auth', 'Log in with username/email and password', { isPublic: true, body: ref('LoginRequest'), resp: ok(ref('AuthResponse')) });
-add('/auth/refresh', 'post', 'Auth', 'Refresh access token', { isPublic: true, body: ref('RefreshRequest'), resp: ok(ref('AuthResponse')) });
-add('/auth/logout', 'post', 'Auth', 'Log out and revoke refresh session', { body: ref('RefreshRequest') });
-add('/auth/password-reset/request', 'post', 'Auth', 'Request password reset code', { isPublic: true, success: '202', body: ref('PasswordResetRequest') });
-add('/auth/password-reset/confirm', 'post', 'Auth', 'Confirm password reset code and set new password', { isPublic: true, body: ref('PasswordResetConfirm') });
-add('/auth/me', 'get', 'Auth', 'Get current user and language preference', { resp: ok(ref('User')) });
-add('/auth/me/language', 'patch', 'Auth', 'Switch preferred language (ar/en)', { body: ref('UpdateLanguageRequest'), resp: ok(ref('User')) });
 
-// Student, Mastery, Assessments, Activities, Recommendations
-add('/student/profile', 'get', 'Student', 'Get student profile', { resp: ok(ref('StudentProfile')) });
-add('/student/profile', 'patch', 'Student', 'Update student profile and learning mode', { body: ref('UpdateStudentProfileRequest'), resp: ok(ref('StudentProfile')) });
-add('/student/progress', 'get', 'Student', 'Get student lesson progress', {
+add('/auth/register', 'post', 'Auth', 'Register a student or parent account', {
+  isPublic: true,
+  success: '201',
+  body: ref('RegisterRequest'),
+  resp: ok(ref('AuthResponse')),
+  description:
+    'Student: registers with username + birth_date + parent_email. The account is created as `pending_parent_link` with an `activation_deadline` (1 week). The system generates a link code and emails it, with the website link, to parent_email; the code is never returned to the student. Unlinked student accounts are deleted after the deadline.\n\nParent: creates a parent account (the email must match the address the code was sent to in order to approve a code).',
+  bodyExamples: {
+    student: {
+      role: 'student',
+      username: 'omar.ali',
+      password: 'S3cure#Pass',
+      display_name: 'Omar',
+      birth_date: '2013-05-20',
+      parent_email: 'parent@example.com',
+      preferred_language: 'ar',
+    },
+    parent: {
+      role: 'parent',
+      username: 'mona.parent',
+      email: 'parent@example.com',
+      password: 'S3cure#Pass',
+      display_name: 'Mona',
+      phone: '+201000000000',
+    },
+  },
+  errors: {
+    '409': 'USERNAME_TAKEN or EMAIL_TAKEN',
+    '422': 'AGE_OUT_OF_RANGE (student age must be 10-18)',
+  },
+});
+add('/auth/login', 'post', 'Auth', 'Log in', {
+  isPublic: true,
+  body: ref('LoginRequest'),
+  resp: ok(ref('AuthResponse')),
+  description:
+    'Students log in with their username. A student in `pending_parent_link` can log in but is limited to the linking endpoints (assumption A2).',
+  errors: { '401': 'INVALID_CREDENTIALS', '403': 'ACCOUNT_SUSPENDED', '429': 'RATE_LIMITED' },
+});
+add('/auth/refresh', 'post', 'Auth', 'Refresh the access token', {
+  isPublic: true,
+  body: ref('RefreshRequest'),
+  resp: ok(ref('AuthResponse')),
+  description: 'Assumption A1: refresh tokens are stateless JWTs (no refresh_token table in the schema).',
+  errors: { '401': 'Refresh token invalid or expired' },
+});
+add('/auth/logout', 'post', 'Auth', 'Log out', {
+  body: ref('RefreshRequest'),
+  pendingOk: true,
+  description: 'Assumption A1: the client discards its tokens. Server-side revocation requires a refresh_token table.',
+});
+add('/auth/password-reset/request', 'post', 'Auth', 'Request a password reset code', {
+  isPublic: true,
+  success: '202',
+  body: ref('PasswordResetRequest'),
+  description:
+    'Always returns 202, whether or not the username exists. For students the code goes to the parent email.',
+  errors: { '429': 'RATE_LIMITED' },
+});
+add('/auth/password-reset/confirm', 'post', 'Auth', 'Confirm the reset code and set a new password', {
+  isPublic: true,
+  body: ref('PasswordResetConfirm'),
+  errors: { '410': 'CODE_EXPIRED', '429': 'CODE_ATTEMPTS_EXCEEDED' },
+});
+add('/auth/me', 'get', 'Auth', 'Get the current user', { resp: ok(ref('User')), pendingOk: true });
+add('/auth/me/language', 'patch', 'Auth', 'Switch preferred language (ar/en)', {
+  body: ref('UpdateLanguageRequest'),
+  resp: ok(ref('User')),
+  pendingOk: true,
+});
+
+// ===== Parent linking =====
+add('/student/links', 'get', 'Parent Linking', 'List the student\'s parent links (pending, active, ...)', {
+  roles: S,
+  pendingOk: true,
+  resp: ok(arr(ref('ParentStudentLink'))),
+});
+add('/student/link-codes/resend', 'post', 'Parent Linking', 'Send (or resend) a link code to a parent email', {
+  roles: S,
+  pendingOk: true,
+  success: '201',
+  body: ref('ParentLinkInvitationRequest'),
+  resp: ok(ref('ParentLinkInvitation')),
+  description:
+    'Also used to add a second parent, or to change a wrong email. Any open code for the same parent_email is replaced (replaced_at). A student can have at most 2 linked parents.',
+  errors: { '409': 'PARENT_LIMIT_REACHED', '429': 'RATE_LIMITED' },
+});
+add('/parent/link-codes/approve', 'post', 'Parent Linking', 'Parent approves the link code received by email', {
+  roles: P,
+  body: ref('ApproveLinkCodeRequest'),
+  resp: ok(ref('ParentStudentLink')),
+  description:
+    'Sets approved_at and parent_id on the code and creates a `pending` link. The parent must be registered with the same email the code was sent to.',
+  errors: {
+    '403': 'Parent email does not match the code',
+    '404': 'CODE_INVALID',
+    '409': 'PARENT_LIMIT_REACHED or LINK_ALREADY_EXISTS',
+    '410': 'CODE_EXPIRED',
+    '429': 'CODE_ATTEMPTS_EXCEEDED',
+  },
+});
+add('/student/link-codes/confirm', 'post', 'Parent Linking', 'Student enters the code and confirms the link', {
+  roles: S,
+  pendingOk: true,
+  body: ref('ConfirmLinkCodeRequest'),
+  resp: ok(ref('ParentStudentLink')),
+  description:
+    'confirm=true activates the link (confirmed_at) and the student account becomes `active`. confirm=false rejects it.',
+  errors: {
+    '404': 'CODE_INVALID',
+    '409': 'CODE_NOT_APPROVED (the parent has not approved yet)',
+    '410': 'CODE_EXPIRED',
+    '429': 'CODE_ATTEMPTS_EXCEEDED',
+  },
+});
+add('/links/{linkId}/revoke', 'post', 'Parent Linking', 'Revoke a parent-student link', {
+  roles: ['student', 'parent', 'admin'],
+  pendingOk: true,
+  params: [pathParam('linkId')],
+  resp: ok(ref('ParentStudentLink')),
+  description:
+    'Records revoked_at and revoked_by (parent / student / admin). If one parent leaves, the other parent keeps access.',
+});
+
+// ===== Student =====
+add('/student/profile', 'get', 'Student', 'Get the student profile', { roles: S, resp: ok(ref('StudentProfile')) });
+add('/student/profile', 'patch', 'Student', 'Update the student profile and learning mode', {
+  roles: S,
+  body: ref('UpdateStudentProfileRequest'),
+  resp: ok(ref('StudentProfile')),
+});
+add('/student/progress', 'get', 'Student', 'Get lesson progress', {
+  roles: S,
   params: [
     queryParam('domainId', INT_ID),
     queryParam('skillId', INT_ID),
     queryParam('status', enumType('completed', 'in_progress', 'not_started')),
   ],
-  resp: ok(arr(ref('LessonProgress'))),
+  page: true,
+  resp: okPage(ref('LessonProgress')),
 });
-add('/student/mastery', 'get', 'Mastery', 'Get student skill mastery estimates', { resp: ok(arr(ref('SkillMastery'))) });
-add('/student/gaps', 'get', 'Mastery', 'Get student detected learning gaps', { resp: ok(arr(ref('LearningGap'))) });
-add('/student/achievements', 'get', 'Achievements', 'Get earned student achievements', { resp: ok(arr(ref('StudentAchievement'))) });
+add('/student/mastery', 'get', 'Mastery', 'Get skill mastery estimates', {
+  roles: S,
+  params: [queryParam('skillId', INT_ID), queryParam('domainId', INT_ID)],
+  resp: ok(arr(ref('SkillMastery'))),
+});
+add('/student/gaps', 'get', 'Mastery', 'Get detected learning gaps', {
+  roles: S,
+  params: [queryParam('resolved', bool())],
+  resp: ok(arr(ref('LearningGap'))),
+});
+add('/student/achievements', 'get', 'Achievements', 'Get earned achievements', {
+  roles: S,
+  resp: ok(arr(ref('StudentAchievement'))),
+});
+add('/achievements', 'get', 'Achievements', 'Achievement catalogue (earned and not yet earned)', {
+  roles: ['student', 'parent', 'admin'],
+  resp: ok(arr(ref('Achievement'))),
+});
 
-add('/diagnostics/current', 'get', 'Assessments', 'Get diagnostic assessment questions', { resp: ok(arr(ref('Activity'))) });
-add('/diagnostics/sessions', 'post', 'Assessments', 'Submit or save diagnostic session', { success: '201', body: ref('SubmitDiagnosticRequest'), resp: ok(ref('DiagnosticSession')) });
+// ===== Diagnostic =====
+add('/diagnostics/current', 'get', 'Assessments', 'Get the diagnostic questions for the student', {
+  roles: S,
+  resp: ok(arr(ref('StudentActivity'))),
+  params: [queryParam('form', str({ maxLength: 20 }))],
+});
+add('/diagnostics/sessions', 'post', 'Assessments', 'Start a diagnostic session', {
+  roles: S,
+  success: '201',
+  body: ref('StartDiagnosticRequest'),
+  resp: ok(ref('DiagnosticSession')),
+  errors: { '409': 'A diagnostic session is already in progress' },
+});
+add('/diagnostics/sessions/{sessionId}', 'get', 'Assessments', 'Get a diagnostic session', {
+  roles: S,
+  params: [pathParam('sessionId')],
+  resp: ok(ref('DiagnosticSession')),
+});
+add('/diagnostics/sessions/{sessionId}', 'patch', 'Assessments', 'Save answers of an in-progress session', {
+  roles: S,
+  params: [pathParam('sessionId')],
+  body: ref('SaveDiagnosticAnswersRequest'),
+  resp: ok(ref('DiagnosticSession')),
+  errors: { '409': 'Session is not in progress' },
+});
+add('/diagnostics/sessions/{sessionId}/complete', 'post', 'Assessments', 'Complete the session and score it', {
+  roles: S,
+  params: [pathParam('sessionId')],
+  resp: ok(ref('DiagnosticSession')),
+  description: 'Fills result_json, sets diagnostic_completed, and triggers initial mastery and recommendations.',
+  errors: { '409': 'Session is not in progress' },
+});
 
+// ===== Activities & attempts =====
 add('/activities', 'get', 'Activities', 'List activities by lesson, skill, or question set', {
-  params: [
-    queryParam('lessonId', INT_ID),
-    queryParam('skillId', INT_ID),
-    queryParam('questionSet', ref('QuestionSet')),
-  ],
-  resp: ok(arr(ref('Activity'))),
+  roles: S,
+  params: [queryParam('lessonId', INT_ID), queryParam('skillId', INT_ID), queryParam('questionSet', ref('QuestionSet'))],
+  page: true,
+  resp: okPage(ref('StudentActivity')),
+  errors: { '403': 'PREMIUM_REQUIRED for premium lessons without an active subscription' },
 });
-add('/activities/{activityId}', 'get', 'Activities', 'Get activity details', { params: [pathParam('activityId')], resp: ok(ref('Activity')) });
-add('/attempts', 'post', 'Activities', 'Submit an activity/quiz/practice attempt', { success: '201', body: ref('CreateAttemptRequest'), resp: ok(ref('Attempt')) });
-add('/attempts/hints', 'post', 'Activities', 'Request graduated hint (not allowed for quiz/diagnostic/challenge)', { success: '201', body: ref('RequestHintRequest'), resp: ok(ref('ActivityHint')) });
+add('/activities/{activityId}', 'get', 'Activities', 'Get activity details', {
+  roles: S,
+  params: [pathParam('activityId')],
+  resp: ok(ref('StudentActivity')),
+  errors: { '403': 'PREMIUM_REQUIRED for premium lessons without an active subscription' },
+});
+add('/attempts', 'post', 'Activities', 'Start an attempt on an activity', {
+  roles: S,
+  success: '201',
+  body: ref('StartAttemptRequest'),
+  resp: ok(ref('Attempt')),
+  description: 'Creates the attempt (is_correct = null) so hints can be opened before submitting.',
+  errors: { '403': 'PREMIUM_REQUIRED', '409': 'PREREQUISITES_NOT_MET' },
+});
+add('/attempts/{attemptId}/hints', 'post', 'Activities', 'Open the next graduated hint', {
+  roles: S,
+  success: '201',
+  params: [pathParam('attemptId', BIG_ID)],
+  body: ref('RequestHintRequest'),
+  resp: ok(ref('ActivityHint')),
+  description: 'Not allowed for quiz, diagnostic or challenge questions. At most 3 hints per activity.',
+  errors: { '403': 'HINTS_NOT_ALLOWED', '409': 'NO_MORE_HINTS or ATTEMPT_ALREADY_SUBMITTED' },
+});
+add('/attempts/{attemptId}/submit', 'post', 'Activities', 'Submit the answer of an attempt', {
+  roles: S,
+  params: [pathParam('attemptId', BIG_ID)],
+  body: ref('SubmitAttemptRequest'),
+  resp: ok(ref('AttemptResult')),
+  description:
+    'Scores the attempt and returns the updated mastery, detected misconceptions, achievements awarded, and the next recommendation.',
+  errors: { '409': 'ATTEMPT_ALREADY_SUBMITTED' },
+});
 
-add('/skills/{skillId}/challenge', 'post', 'Assessments', 'Submit challenge (test-out) attempt to unlock a skill', { params: [pathParam('skillId')], body: ref('ChallengeAttemptRequest'), resp: ok(ref('ChallengeAttempt')) });
+// ===== Challenge =====
+add('/skills/{skillId}/challenge', 'get', 'Assessments', 'Get the challenge (test-out) questions for a skill', {
+  roles: S,
+  params: [pathParam('skillId')],
+  resp: ok(arr(ref('StudentActivity'))),
+});
+add('/skills/{skillId}/challenge', 'post', 'Assessments', 'Submit a challenge (test-out) attempt', {
+  roles: S,
+  success: '201',
+  params: [pathParam('skillId')],
+  body: ref('ChallengeAttemptRequest'),
+  resp: ok(ref('ChallengeAttempt')),
+  description: 'A passed challenge unlocks the skill (status unlocked_by_challenge).',
+});
 
-add('/student/recommendations', 'get', 'Recommendations', 'Get adaptive recommendations for student', { resp: ok(arr(ref('Recommendation'))) });
-add('/student/recommendations/{recommendationId}/respond', 'post', 'Recommendations', 'Accept, decline, or complete a recommendation', { params: [pathParam('recommendationId')], body: ref('RespondRecommendationRequest'), resp: ok(ref('Recommendation')) });
+// ===== Recommendations =====
+add('/student/recommendations', 'get', 'Recommendations', 'Get adaptive recommendations', {
+  roles: S,
+  resp: ok(arr(ref('Recommendation'))),
+});
+add('/student/recommendations/{recommendationId}/respond', 'post', 'Recommendations', 'Accept, decline, or complete a recommendation', {
+  roles: S,
+  params: [pathParam('recommendationId')],
+  body: ref('RespondRecommendationRequest'),
+  resp: ok(ref('Recommendation')),
+});
 
-// Curriculum & Lessons
-add('/curriculum/domains', 'get', 'Curriculum', 'List curriculum domains', { resp: ok(arr(ref('Domain'))) });
-add('/curriculum/domains/{domainId}/competencies', 'get', 'Curriculum', 'List competencies in a domain', { params: [pathParam('domainId')], resp: ok(arr(ref('Competency'))) });
+// ===== Curriculum =====
+add('/curriculum/domains', 'get', 'Curriculum', 'List domains', { roles: ['student', 'parent', 'admin'], resp: ok(arr(ref('Domain'))) });
+add('/curriculum/domains/{domainId}/competencies', 'get', 'Curriculum', 'List competencies in a domain', {
+  roles: ['student', 'parent', 'admin'],
+  params: [pathParam('domainId')],
+  resp: ok(arr(ref('Competency'))),
+});
 add('/curriculum/skills', 'get', 'Curriculum', 'List published skills', {
+  roles: ['student', 'parent', 'admin'],
   params: [queryParam('competencyId', INT_ID), queryParam('ageBand', ref('SkillAgeBand'))],
-  resp: ok(arr(ref('Skill'))),
+  page: true,
+  resp: okPage(ref('Skill')),
 });
-add('/curriculum/skills/{skillId}', 'get', 'Curriculum', 'Get skill details and prerequisites', { params: [pathParam('skillId')], resp: ok(ref('Skill')) });
-add('/curriculum/lessons/{lessonId}', 'get', 'Curriculum', 'Get lesson details', { params: [pathParam('lessonId')], resp: ok(ref('Lesson')) });
-add('/curriculum/lessons/{lessonId}/progress', 'patch', 'Curriculum', 'Update content or practical completion for a lesson', { params: [pathParam('lessonId')], body: ref('UpdateLessonProgressRequest'), resp: ok(ref('LessonProgress')) });
+add('/curriculum/skills/{skillId}', 'get', 'Curriculum', 'Get a skill with its prerequisites', {
+  roles: ['student', 'parent', 'admin'],
+  params: [pathParam('skillId')],
+  resp: ok(ref('Skill')),
+});
+add('/curriculum/lessons', 'get', 'Curriculum', 'List published lessons', {
+  roles: ['student', 'parent', 'admin'],
+  params: [queryParam('domainId', INT_ID), queryParam('unit', str({ maxLength: 10 })), queryParam('skillId', INT_ID)],
+  page: true,
+  resp: okPage(ref('Lesson')),
+});
+add('/curriculum/lessons/{lessonId}', 'get', 'Curriculum', 'Get a lesson', {
+  roles: ['student', 'parent', 'admin'],
+  params: [pathParam('lessonId')],
+  resp: ok(ref('Lesson')),
+  errors: { '403': 'PREMIUM_REQUIRED for premium lessons without an active subscription' },
+});
+add('/curriculum/lessons/{lessonId}/progress', 'patch', 'Curriculum', 'Update content / practical completion of a lesson', {
+  roles: S,
+  params: [pathParam('lessonId')],
+  body: ref('UpdateLessonProgressRequest'),
+  resp: ok(ref('LessonProgress')),
+  description: 'is_completed is computed by the server (content + practical + quiz >= 70).',
+});
 
-// Parent Linking, Consent, Subscriptions & Privacy
-add('/student/link-codes', 'post', 'Linking & Guardian', 'Generate 15-minute parent linking code', { success: '201', body: ref('GenerateLinkCodeRequest'), resp: ok(ref('LinkCodeResponse')) });
-add('/student/link-requests', 'get', 'Linking & Guardian', 'List pending/recent linking requests for student', { resp: ok(arr(ref('ParentStudentLink'))) });
-add('/student/link-requests/{linkId}/respond', 'post', 'Linking & Guardian', 'Approve or reject a parent linking request', { params: [pathParam('linkId')], body: ref('RespondLinkRequest'), resp: ok(ref('ParentStudentLink')) });
-
-add('/parent/profile', 'get', 'Linking & Guardian', 'Get parent profile', { resp: ok(ref('ParentProfile')) });
-add('/parent/link-requests', 'post', 'Linking & Guardian', 'Submit student linking code to create pending link request', { success: '201', body: ref('SubmitLinkCodeRequest'), resp: ok(ref('ParentStudentLink')) });
-add('/parent/students', 'get', 'Linking & Guardian', 'List linked students for parent', { resp: ok(arr(ref('StudentProfile'))) });
-add('/parent/students/{studentId}/progress', 'get', 'Linking & Guardian', 'View authorized linked student progress', {
+// ===== Parent =====
+add('/parent/profile', 'get', 'Parent', 'Get the parent profile', { roles: P, resp: ok(ref('ParentProfile')) });
+add('/parent/profile', 'patch', 'Parent', 'Update the parent profile', {
+  roles: P,
+  body: ref('UpdateParentProfileRequest'),
+  resp: ok(ref('ParentProfile')),
+});
+add('/parent/students', 'get', 'Parent', 'List linked students', { roles: P, resp: ok(arr(ref('StudentProfile'))) });
+const linkedErr = { '403': 'NOT_LINKED (the student is not actively linked to this parent)' };
+add('/parent/students/{studentId}/progress', 'get', 'Parent', 'View a linked student\'s lesson progress', {
+  roles: P,
   params: [
     pathParam('studentId'),
     queryParam('domainId', INT_ID),
     queryParam('skillId', INT_ID),
     queryParam('status', enumType('completed', 'in_progress', 'not_started')),
   ],
-  resp: ok(arr(ref('LessonProgress'))),
+  page: true,
+  resp: okPage(ref('LessonProgress')),
+  errors: linkedErr,
 });
-add('/parent/students/{studentId}/recommendations', 'get', 'Linking & Guardian', 'View permitted recommendations for linked student', { params: [pathParam('studentId')], resp: ok(arr(ref('Recommendation'))) });
-add('/parent/consents', 'post', 'Linking & Guardian', 'Grant or refuse guardian consent for a child under 13', { body: ref('GuardianConsentRequest'), resp: ok(ref('User')) });
-add('/associations/{linkId}', 'delete', 'Linking & Guardian', 'Revoke a parent-student association', { params: [pathParam('linkId')] });
+add('/parent/students/{studentId}/mastery', 'get', 'Parent', 'View a linked student\'s skill mastery', {
+  roles: P,
+  params: [pathParam('studentId')],
+  resp: ok(arr(ref('SkillMastery'))),
+  errors: linkedErr,
+});
+add('/parent/students/{studentId}/gaps', 'get', 'Parent', 'View a linked student\'s learning gaps', {
+  roles: P,
+  params: [pathParam('studentId')],
+  resp: ok(arr(ref('LearningGap'))),
+  errors: linkedErr,
+});
+add('/parent/students/{studentId}/achievements', 'get', 'Parent', 'View a linked student\'s achievements', {
+  roles: P,
+  params: [pathParam('studentId')],
+  resp: ok(arr(ref('StudentAchievement'))),
+  errors: linkedErr,
+});
+add('/parent/students/{studentId}/recommendations', 'get', 'Parent', 'View a linked student\'s recommendations', {
+  roles: P,
+  params: [pathParam('studentId')],
+  resp: ok(arr(ref('Recommendation'))),
+  errors: linkedErr,
+});
+add('/parent/students/{studentId}/reset-password', 'post', 'Parent', 'Reset the linked student\'s password', {
+  roles: P,
+  params: [pathParam('studentId')],
+  body: ref('ResetChildPasswordRequest'),
+  errors: linkedErr,
+});
 
-add('/subscriptions', 'get', 'Subscriptions & Privacy', 'List subscriptions for linked students', { resp: ok(arr(ref('Subscription'))) });
-add('/subscriptions', 'post', 'Subscriptions & Privacy', 'Subscribe a linked student to monthly or annual plan', { success: '201', body: ref('CreateSubscriptionRequest'), resp: ok(ref('Subscription')) });
-add('/subscriptions/{subscriptionId}/cancel', 'post', 'Subscriptions & Privacy', 'Cancel an active subscription', { params: [pathParam('subscriptionId')], resp: ok(ref('Subscription')) });
-add('/privacy/deletion-requests', 'post', 'Subscriptions & Privacy', 'Request child account and learning data deletion', { success: '201', body: ref('CreateDeletionRequest'), resp: ok(ref('DeletionRequest')) });
+// ===== Subscriptions & privacy =====
+add('/subscriptions', 'get', 'Subscriptions & Privacy', 'List subscriptions', {
+  roles: ['parent', 'student'],
+  resp: ok(arr(ref('Subscription'))),
+  description: 'Parent: subscriptions of linked students. Student: own subscriptions.',
+});
+add('/subscriptions', 'post', 'Subscriptions & Privacy', 'Subscribe a linked student (monthly or annual)', {
+  roles: P,
+  success: '201',
+  body: ref('CreateSubscriptionRequest'),
+  resp: ok(ref('Subscription')),
+  errors: { '403': 'NOT_LINKED', '409': 'SUBSCRIPTION_ALREADY_ACTIVE' },
+});
+add('/subscriptions/{subscriptionId}', 'get', 'Subscriptions & Privacy', 'Get a subscription', {
+  roles: ['parent', 'student'],
+  params: [pathParam('subscriptionId')],
+  resp: ok(ref('Subscription')),
+});
+add('/subscriptions/{subscriptionId}/cancel', 'post', 'Subscriptions & Privacy', 'Cancel an active subscription', {
+  roles: P,
+  params: [pathParam('subscriptionId')],
+  resp: ok(ref('Subscription')),
+});
+add('/subscriptions/{subscriptionId}/renew', 'post', 'Subscriptions & Privacy', 'Renew a subscription', {
+  roles: P,
+  params: [pathParam('subscriptionId')],
+  resp: ok(ref('Subscription')),
+});
+add('/privacy/deletion-requests', 'post', 'Subscriptions & Privacy', 'Request deletion of a child\'s account and learning data', {
+  roles: P,
+  success: '201',
+  body: ref('CreateDeletionRequest'),
+  resp: ok(ref('DeletionRequest')),
+  errors: { '403': 'NOT_LINKED' },
+});
+add('/privacy/deletion-requests', 'get', 'Subscriptions & Privacy', 'List the parent\'s deletion requests', {
+  roles: P,
+  resp: ok(arr(ref('DeletionRequest'))),
+});
 
-// Admin & Evaluation
-add('/admin/users', 'get', 'Admin & Evaluation', 'List platform users', { resp: ok(arr(ref('User'))) });
-add('/admin/users/{userId}', 'patch', 'Admin & Evaluation', 'Update user role or account status', { params: [pathParam('userId')], body: ref('AdminUpdateUserRequest'), resp: ok(ref('User')) });
-add('/admin/skills', 'post', 'Admin & Evaluation', 'Create a skill', { success: '201', body: ref('UpsertSkillRequest'), resp: ok(ref('Skill')) });
-add('/admin/skills/{skillId}/prerequisites', 'put', 'Admin & Evaluation', 'Replace skill prerequisites with cycle validation', { params: [pathParam('skillId')], body: ref('SetPrerequisitesRequest'), resp: ok(arr(ref('SkillPrerequisite'))) });
-add('/admin/lessons', 'post', 'Admin & Evaluation', 'Create a lesson', { success: '201', body: ref('UpsertLessonRequest'), resp: ok(ref('Lesson')) });
-add('/admin/lessons/{lessonId}/publish', 'post', 'Admin & Evaluation', 'Publish lesson after validating content, quiz, and practical activity', { params: [pathParam('lessonId')], resp: ok(ref('Lesson')) });
-add('/admin/activities', 'post', 'Admin & Evaluation', 'Create an activity or practical task', { success: '201', body: ref('UpsertActivityRequest'), resp: ok(ref('Activity')) });
-add('/admin/reports/summary', 'get', 'Admin & Evaluation', 'Get basic administrative reports and metrics', { resp: ok(ANY_OBJ) });
-add('/admin/audit-logs', 'get', 'Admin & Evaluation', 'View audit log records', { resp: ok(arr(ref('AuditLog'))) });
-add('/admin/privacy/deletion-requests/{requestId}/approve', 'post', 'Admin & Evaluation', 'Approve child data deletion request', { params: [pathParam('requestId')], resp: ok(ref('DeletionRequest')) });
+// ===== Admin =====
+const ADM = 'Admin';
+add('/admin/users', 'get', ADM, 'List users', {
+  roles: A,
+  params: [queryParam('role', ref('UserRole')), queryParam('accountStatus', ref('AccountStatus'))],
+  page: true,
+  resp: okPage(ref('User')),
+});
+add('/admin/users/{userId}', 'patch', ADM, 'Update a user\'s role or account status', {
+  roles: A,
+  params: [pathParam('userId')],
+  body: ref('AdminUpdateUserRequest'),
+  resp: ok(ref('User')),
+});
 
+add('/admin/domains', 'post', ADM, 'Create a domain', { roles: A, success: '201', body: ref('UpsertDomainRequest'), resp: ok(ref('Domain')), errors: { '409': 'Duplicate code' } });
+add('/admin/domains/{domainId}', 'patch', ADM, 'Update a domain', { roles: A, params: [pathParam('domainId')], body: ref('UpsertDomainRequest'), resp: ok(ref('Domain')) });
+add('/admin/competencies', 'post', ADM, 'Create a competency', { roles: A, success: '201', body: ref('UpsertCompetencyRequest'), resp: ok(ref('Competency')) });
+add('/admin/competencies/{competencyId}', 'patch', ADM, 'Update a competency', { roles: A, params: [pathParam('competencyId')], body: ref('UpsertCompetencyRequest'), resp: ok(ref('Competency')) });
+
+add('/admin/skills', 'get', ADM, 'List skills (including unpublished)', {
+  roles: A,
+  params: [queryParam('competencyId', INT_ID), queryParam('published', bool())],
+  page: true,
+  resp: okPage(ref('Skill')),
+});
+add('/admin/skills', 'post', ADM, 'Create a skill', { roles: A, success: '201', body: ref('UpsertSkillRequest'), resp: ok(ref('Skill')), errors: { '409': 'Duplicate code' } });
+add('/admin/skills/{skillId}', 'get', ADM, 'Get a skill', { roles: A, params: [pathParam('skillId')], resp: ok(ref('Skill')) });
+add('/admin/skills/{skillId}', 'patch', ADM, 'Update a skill', { roles: A, params: [pathParam('skillId')], body: ref('UpsertSkillRequest'), resp: ok(ref('Skill')) });
+add('/admin/skills/{skillId}', 'delete', ADM, 'Delete a skill', { roles: A, success: '204', params: [pathParam('skillId')], description: 'Fails with 409 when learner data references the skill; unpublish it instead.', errors: { '409': 'Skill is in use' } });
+add('/admin/skills/{skillId}/prerequisites', 'put', ADM, 'Replace skill prerequisites (cycle validated)', {
+  roles: A,
+  params: [pathParam('skillId')],
+  body: ref('SetPrerequisitesRequest'),
+  resp: ok(arr(ref('SkillPrerequisite'))),
+  errors: { '422': 'PREREQUISITE_CYCLE' },
+});
+
+add('/admin/lessons', 'get', ADM, 'List lessons (including unpublished)', {
+  roles: A,
+  params: [queryParam('domainId', INT_ID), queryParam('published', bool())],
+  page: true,
+  resp: okPage(ref('Lesson')),
+});
+add('/admin/lessons', 'post', ADM, 'Create a lesson', { roles: A, success: '201', body: ref('UpsertLessonRequest'), resp: ok(ref('Lesson')), errors: { '409': 'Duplicate code' } });
+add('/admin/lessons/{lessonId}', 'get', ADM, 'Get a lesson', { roles: A, params: [pathParam('lessonId')], resp: ok(ref('Lesson')) });
+add('/admin/lessons/{lessonId}', 'patch', ADM, 'Update a lesson', { roles: A, params: [pathParam('lessonId')], body: ref('UpsertLessonRequest'), resp: ok(ref('Lesson')) });
+add('/admin/lessons/{lessonId}', 'delete', ADM, 'Delete a lesson', { roles: A, success: '204', params: [pathParam('lessonId')] });
+add('/admin/lessons/{lessonId}/publish', 'post', ADM, 'Publish a lesson after validating content, quiz and practical activity', {
+  roles: A,
+  params: [pathParam('lessonId')],
+  resp: ok(ref('Lesson')),
+  errors: { '422': 'LESSON_NOT_PUBLISHABLE (missing content, quiz or practical activity)' },
+});
+add('/admin/lessons/{lessonId}/unpublish', 'post', ADM, 'Unpublish a lesson', { roles: A, params: [pathParam('lessonId')], resp: ok(ref('Lesson')) });
+
+add('/admin/activities', 'get', ADM, 'List activities (including unpublished, with answer key)', {
+  roles: A,
+  params: [queryParam('lessonId', INT_ID), queryParam('skillId', INT_ID), queryParam('questionSet', ref('QuestionSet'))],
+  page: true,
+  resp: okPage(ref('Activity')),
+});
+add('/admin/activities', 'post', ADM, 'Create an activity or practical task', { roles: A, success: '201', body: ref('UpsertActivityRequest'), resp: ok(ref('Activity')), errors: { '422': 'Violates activity rules (simulation_template, lesson_id)' } });
+add('/admin/activities/{activityId}', 'get', ADM, 'Get an activity', { roles: A, params: [pathParam('activityId')], resp: ok(ref('Activity')) });
+add('/admin/activities/{activityId}', 'patch', ADM, 'Update an activity', { roles: A, params: [pathParam('activityId')], body: ref('UpsertActivityRequest'), resp: ok(ref('Activity')) });
+add('/admin/activities/{activityId}', 'delete', ADM, 'Delete an activity', { roles: A, success: '204', params: [pathParam('activityId')] });
+add('/admin/activities/{activityId}/hints', 'put', ADM, 'Replace the activity hints (max 3)', {
+  roles: A,
+  params: [pathParam('activityId')],
+  body: ref('UpsertHintsRequest'),
+  resp: ok(arr(ref('ActivityHint'))),
+  errors: { '422': 'Hints are not allowed for diagnostic, challenge or quiz activities' },
+});
+add('/admin/activities/{activityId}/misconceptions', 'put', ADM, 'Replace the misconception mappings of an activity', {
+  roles: A,
+  params: [pathParam('activityId')],
+  body: ref('SetActivityMisconceptionsRequest'),
+  resp: ok(arr(ref('Misconception'))),
+});
+
+add('/admin/misconceptions', 'get', ADM, 'List misconceptions', {
+  roles: A,
+  params: [queryParam('skillId', INT_ID)],
+  page: true,
+  resp: okPage(ref('Misconception')),
+});
+add('/admin/misconceptions', 'post', ADM, 'Create a misconception', { roles: A, success: '201', body: ref('UpsertMisconceptionRequest'), resp: ok(ref('Misconception')), errors: { '409': 'Duplicate code' } });
+add('/admin/misconceptions/{misconceptionId}', 'patch', ADM, 'Update a misconception', { roles: A, params: [pathParam('misconceptionId')], body: ref('UpsertMisconceptionRequest'), resp: ok(ref('Misconception')) });
+add('/admin/misconceptions/{misconceptionId}', 'delete', ADM, 'Delete a misconception', { roles: A, success: '204', params: [pathParam('misconceptionId')] });
+
+add('/admin/achievements', 'post', ADM, 'Create an achievement', { roles: A, success: '201', body: ref('UpsertAchievementRequest'), resp: ok(ref('Achievement')), errors: { '409': 'Duplicate code' } });
+add('/admin/achievements/{achievementId}', 'patch', ADM, 'Update an achievement', { roles: A, params: [pathParam('achievementId')], body: ref('UpsertAchievementRequest'), resp: ok(ref('Achievement')) });
+
+add('/admin/reports/summary', 'get', ADM, 'Basic administrative reports and metrics', { roles: A, resp: ok(ANY_OBJ) });
+add('/admin/audit-logs', 'get', ADM, 'View audit log records', {
+  roles: A,
+  params: [queryParam('actorUserId', INT_ID), queryParam('action', str({ maxLength: 100 })), queryParam('targetType', str({ maxLength: 50 }))],
+  page: true,
+  resp: okPage(ref('AuditLog')),
+});
+add('/admin/privacy/deletion-requests', 'get', ADM, 'List deletion requests', {
+  roles: A,
+  params: [queryParam('status', ref('DeletionStatus'))],
+  page: true,
+  resp: okPage(ref('DeletionRequest')),
+});
+add('/admin/privacy/deletion-requests/{requestId}/approve', 'post', ADM, 'Approve a deletion request', {
+  roles: A,
+  params: [pathParam('requestId')],
+  resp: ok(ref('DeletionRequest')),
+  errors: { '409': 'Request is not pending' },
+});
+add('/admin/privacy/deletion-requests/{requestId}/reject', 'post', ADM, 'Reject a deletion request', {
+  roles: A,
+  params: [pathParam('requestId')],
+  resp: ok(ref('DeletionRequest')),
+  errors: { '409': 'Request is not pending' },
+});
+
+// ---------------------------------------------------------------------
+// Spec
+// ---------------------------------------------------------------------
 const spec = {
   openapi: '3.1.0',
   info: {
     title: 'Nexora Adaptive Learning Platform API',
     version: '1.0.0',
-    description: 'API specification aligned ',
+    description:
+      'REST API of the Nexora learning platform (students aged 10-18, parents, admins). Aligned with the agreed ERD, class diagram and PostgreSQL schema.\n\nConventions: every success response is `{ success: true, data, meta? }`; every error is `{ success: false, message, code, details? }`. Timestamps are ISO-8601 UTC. Lists support `page` and `limit`.\n\nStudent registration: username + birth_date + parent_email. The link code is emailed to the parent, who approves it; the student then enters the code and confirms. Unlinked student accounts are deleted after one week. A student can have at most 2 linked parents.',
   },
   servers: [{ url: 'http://localhost:3000/api/v1', description: 'Local Development' }],
   security: [{ bearerAuth: [] }],
+  tags: [
+    { name: 'System', description: 'Health and service status' },
+    { name: 'Auth', description: 'Registration, login, tokens, password reset, language' },
+    { name: 'Parent Linking', description: 'Link code flow between a student and up to 2 parents' },
+    { name: 'Student', description: 'Student profile and progress' },
+    { name: 'Mastery', description: 'Skill mastery estimates and learning gaps' },
+    { name: 'Achievements', description: 'Achievement catalogue and earned achievements' },
+    { name: 'Assessments', description: 'Diagnostic sessions and skill challenges' },
+    { name: 'Activities', description: 'Activities, attempts and hints' },
+    { name: 'Recommendations', description: 'Adaptive recommendations' },
+    { name: 'Curriculum', description: 'Domains, competencies, skills and lessons' },
+    { name: 'Parent', description: 'Parent profile and linked-student views' },
+    { name: 'Subscriptions & Privacy', description: 'Subscriptions and deletion requests' },
+    { name: 'Admin', description: 'Content, user and audit management' },
+  ],
   components: {
-    securitySchemes: {
-      bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
-    },
+    securitySchemes: { bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' } },
     schemas,
   },
   paths,
