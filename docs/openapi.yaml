@@ -2311,18 +2311,30 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '409':
           description: USERNAME_TAKEN or EMAIL_TAKEN
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: USERNAME_TAKEN or EMAIL_TAKEN
+                code: USERNAME_TAKEN
         '422':
           description: AGE_OUT_OF_RANGE (student age must be 10-18)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: AGE_OUT_OF_RANGE (student age must be 10-18)
+                code: AGE_OUT_OF_RANGE
       security: []
   /auth/login:
     post:
@@ -2359,24 +2371,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: INVALID_CREDENTIALS
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: INVALID_CREDENTIALS
+                code: INVALID_CREDENTIALS
         '403':
           description: ACCOUNT_SUSPENDED
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: ACCOUNT_SUSPENDED
+                code: ACCOUNT_SUSPENDED
         '429':
           description: RATE_LIMITED
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: RATE_LIMITED
+                code: RATE_LIMITED
       security: []
   /auth/refresh:
     post:
@@ -2413,12 +2441,20 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Refresh token invalid or expired
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Refresh token invalid or expired
+                code: UNAUTHORIZED
       security: []
   /auth/logout:
     post:
@@ -2446,12 +2482,20 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
   /auth/password-reset/request:
     post:
       tags:
@@ -2474,12 +2518,20 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '429':
           description: RATE_LIMITED
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: RATE_LIMITED
+                code: RATE_LIMITED
       security: []
   /auth/password-reset/confirm:
     post:
@@ -2502,18 +2554,30 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '410':
           description: CODE_EXPIRED
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: CODE_EXPIRED
+                code: CODE_EXPIRED
         '429':
           description: CODE_ATTEMPTS_EXCEEDED
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: CODE_ATTEMPTS_EXCEEDED
+                code: CODE_ATTEMPTS_EXCEEDED
       security: []
   /auth/me:
     get:
@@ -2545,6 +2609,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
   /auth/me/language:
     patch:
       tags:
@@ -2581,12 +2649,20 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
   /student/links:
     get:
       tags:
@@ -2624,12 +2700,20 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
   /student/link-codes/resend:
     post:
       tags:
@@ -2673,30 +2757,50 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '409':
           description: PARENT_LIMIT_REACHED
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: PARENT_LIMIT_REACHED
+                code: PARENT_LIMIT_REACHED
         '429':
           description: RATE_LIMITED
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: RATE_LIMITED
+                code: RATE_LIMITED
   /parent/link-codes/approve:
     post:
       tags:
@@ -2737,42 +2841,70 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Parent email does not match the code
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Parent email does not match the code
+                code: FORBIDDEN
         '404':
           description: CODE_INVALID
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: CODE_INVALID
+                code: CODE_INVALID
         '409':
           description: PARENT_LIMIT_REACHED or LINK_ALREADY_EXISTS
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: PARENT_LIMIT_REACHED or LINK_ALREADY_EXISTS
+                code: PARENT_LIMIT_REACHED
         '410':
           description: CODE_EXPIRED
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: CODE_EXPIRED
+                code: CODE_EXPIRED
         '429':
           description: CODE_ATTEMPTS_EXCEEDED
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: CODE_ATTEMPTS_EXCEEDED
+                code: CODE_ATTEMPTS_EXCEEDED
   /student/link-codes/confirm:
     post:
       tags:
@@ -2816,42 +2948,70 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: CODE_INVALID
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: CODE_INVALID
+                code: CODE_INVALID
         '409':
           description: CODE_NOT_APPROVED (the parent has not approved yet)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: CODE_NOT_APPROVED (the parent has not approved yet)
+                code: CODE_NOT_APPROVED
         '410':
           description: CODE_EXPIRED
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: CODE_EXPIRED
+                code: CODE_EXPIRED
         '429':
           description: CODE_ATTEMPTS_EXCEEDED
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: CODE_ATTEMPTS_EXCEEDED
+                code: CODE_ATTEMPTS_EXCEEDED
   /links/{linkId}/revoke:
     post:
       tags:
@@ -2901,24 +3061,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
   /student/profile:
     get:
       tags:
@@ -2953,12 +3129,20 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
     patch:
       tags:
         - Student
@@ -2998,18 +3182,30 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
   /student/progress:
     get:
       tags:
@@ -3090,18 +3286,30 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
   /student/mastery:
     get:
       tags:
@@ -3155,18 +3363,30 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
   /student/gaps:
     get:
       tags:
@@ -3209,18 +3429,30 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
   /student/achievements:
     get:
       tags:
@@ -3257,12 +3489,20 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
   /achievements:
     get:
       tags:
@@ -3301,12 +3541,20 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
   /diagnostics/current:
     get:
       tags:
@@ -3350,18 +3598,30 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
   /diagnostics/sessions:
     post:
       tags:
@@ -3402,24 +3662,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '409':
           description: A diagnostic session is already in progress
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: A diagnostic session is already in progress
+                code: VALIDATION_ERROR
   /diagnostics/sessions/{sessionId}:
     get:
       tags:
@@ -3464,24 +3740,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
     patch:
       tags:
         - Assessments
@@ -3531,30 +3823,50 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
         '409':
           description: Session is not in progress
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Session is not in progress
+                code: VALIDATION_ERROR
   /diagnostics/sessions/{sessionId}/complete:
     post:
       tags:
@@ -3601,30 +3913,50 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
         '409':
           description: Session is not in progress
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Session is not in progress
+                code: VALIDATION_ERROR
   /activities:
     get:
       tags:
@@ -3701,18 +4033,30 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: PREMIUM_REQUIRED for premium lessons without an active subscription
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: PREMIUM_REQUIRED for premium lessons without an active subscription
+                code: PREMIUM_REQUIRED
   /activities/{activityId}:
     get:
       tags:
@@ -3757,24 +4101,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: PREMIUM_REQUIRED for premium lessons without an active subscription
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: PREMIUM_REQUIRED for premium lessons without an active subscription
+                code: PREMIUM_REQUIRED
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
   /attempts:
     post:
       tags:
@@ -3817,24 +4177,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: PREMIUM_REQUIRED
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: PREMIUM_REQUIRED
+                code: PREMIUM_REQUIRED
         '409':
           description: PREREQUISITES_NOT_MET
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: PREREQUISITES_NOT_MET
+                code: PREREQUISITES_NOT_MET
   /attempts/{attemptId}/hints:
     post:
       tags:
@@ -3887,30 +4263,50 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: HINTS_NOT_ALLOWED
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: HINTS_NOT_ALLOWED
+                code: HINTS_NOT_ALLOWED
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
         '409':
           description: NO_MORE_HINTS or ATTEMPT_ALREADY_SUBMITTED
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: NO_MORE_HINTS or ATTEMPT_ALREADY_SUBMITTED
+                code: NO_MORE_HINTS
   /attempts/{attemptId}/submit:
     post:
       tags:
@@ -3963,30 +4359,50 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
         '409':
           description: ATTEMPT_ALREADY_SUBMITTED
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: ATTEMPT_ALREADY_SUBMITTED
+                code: ATTEMPT_ALREADY_SUBMITTED
   /skills/{skillId}/challenge:
     get:
       tags:
@@ -4033,24 +4449,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
     post:
       tags:
         - Assessments
@@ -4102,24 +4534,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
   /student/recommendations:
     get:
       tags:
@@ -4156,12 +4604,20 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
   /student/recommendations/{recommendationId}/respond:
     post:
       tags:
@@ -4212,24 +4668,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
   /curriculum/domains:
     get:
       tags:
@@ -4268,12 +4740,20 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
   /curriculum/domains/{domainId}/competencies:
     get:
       tags:
@@ -4322,24 +4802,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
   /curriculum/skills:
     get:
       tags:
@@ -4410,18 +4906,30 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
   /curriculum/skills/{skillId}:
     get:
       tags:
@@ -4468,24 +4976,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
   /curriculum/lessons:
     get:
       tags:
@@ -4565,18 +5089,30 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
   /curriculum/lessons/{lessonId}:
     get:
       tags:
@@ -4623,24 +5159,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: PREMIUM_REQUIRED for premium lessons without an active subscription
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: PREMIUM_REQUIRED for premium lessons without an active subscription
+                code: PREMIUM_REQUIRED
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
   /curriculum/lessons/{lessonId}/progress:
     patch:
       tags:
@@ -4693,24 +5245,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
   /parent/profile:
     get:
       tags:
@@ -4742,12 +5310,20 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
     patch:
       tags:
         - Parent
@@ -4784,18 +5360,30 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
   /parent/students:
     get:
       tags:
@@ -4829,12 +5417,20 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
   /parent/students/{studentId}/progress:
     get:
       tags:
@@ -4921,24 +5517,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: NOT_LINKED (the student is not actively linked to this parent)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: NOT_LINKED (the student is not actively linked to this parent)
+                code: NOT_LINKED
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
   /parent/students/{studentId}/mastery:
     get:
       tags:
@@ -4982,24 +5594,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: NOT_LINKED (the student is not actively linked to this parent)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: NOT_LINKED (the student is not actively linked to this parent)
+                code: NOT_LINKED
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
   /parent/students/{studentId}/gaps:
     get:
       tags:
@@ -5043,24 +5671,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: NOT_LINKED (the student is not actively linked to this parent)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: NOT_LINKED (the student is not actively linked to this parent)
+                code: NOT_LINKED
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
   /parent/students/{studentId}/achievements:
     get:
       tags:
@@ -5104,24 +5748,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: NOT_LINKED (the student is not actively linked to this parent)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: NOT_LINKED (the student is not actively linked to this parent)
+                code: NOT_LINKED
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
   /parent/students/{studentId}/recommendations:
     get:
       tags:
@@ -5165,24 +5825,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: NOT_LINKED (the student is not actively linked to this parent)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: NOT_LINKED (the student is not actively linked to this parent)
+                code: NOT_LINKED
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
   /parent/students/{studentId}/reset-password:
     post:
       tags:
@@ -5217,24 +5893,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: NOT_LINKED (the student is not actively linked to this parent)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: NOT_LINKED (the student is not actively linked to this parent)
+                code: NOT_LINKED
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
   /subscriptions:
     get:
       tags:
@@ -5274,12 +5966,20 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
     post:
       tags:
         - Subscriptions & Privacy
@@ -5316,24 +6016,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: NOT_LINKED
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: NOT_LINKED
+                code: NOT_LINKED
         '409':
           description: SUBSCRIPTION_ALREADY_ACTIVE
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: SUBSCRIPTION_ALREADY_ACTIVE
+                code: SUBSCRIPTION_ALREADY_ACTIVE
   /subscriptions/{subscriptionId}:
     get:
       tags:
@@ -5379,24 +6095,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
   /subscriptions/{subscriptionId}/cancel:
     post:
       tags:
@@ -5438,24 +6170,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
   /subscriptions/{subscriptionId}/renew:
     post:
       tags:
@@ -5497,24 +6245,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
   /privacy/deletion-requests:
     post:
       tags:
@@ -5552,18 +6316,30 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: NOT_LINKED
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: NOT_LINKED
+                code: NOT_LINKED
     get:
       tags:
         - Subscriptions & Privacy
@@ -5596,12 +6372,20 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
   /admin/users:
     get:
       tags:
@@ -5664,18 +6448,30 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
   /admin/users/{userId}:
     patch:
       tags:
@@ -5723,24 +6519,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
   /admin/domains:
     post:
       tags:
@@ -5778,24 +6590,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '409':
           description: Duplicate code
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Duplicate code
+                code: VALIDATION_ERROR
   /admin/domains/{domainId}:
     patch:
       tags:
@@ -5843,24 +6671,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
   /admin/competencies:
     post:
       tags:
@@ -5898,18 +6742,30 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
   /admin/competencies/{competencyId}:
     patch:
       tags:
@@ -5957,24 +6813,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
   /admin/skills:
     get:
       tags:
@@ -6040,18 +6912,30 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
     post:
       tags:
         - Admin
@@ -6088,24 +6972,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '409':
           description: Duplicate code
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Duplicate code
+                code: VALIDATION_ERROR
   /admin/skills/{skillId}:
     get:
       tags:
@@ -6147,24 +7047,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
     patch:
       tags:
         - Admin
@@ -6211,24 +7127,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
     delete:
       tags:
         - Admin
@@ -6259,30 +7191,50 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
         '409':
           description: Skill is in use
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Skill is in use
+                code: VALIDATION_ERROR
   /admin/skills/{skillId}/prerequisites:
     put:
       tags:
@@ -6332,30 +7284,50 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
         '422':
           description: PREREQUISITE_CYCLE
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: PREREQUISITE_CYCLE
+                code: PREREQUISITE_CYCLE
   /admin/lessons:
     get:
       tags:
@@ -6421,18 +7393,30 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
     post:
       tags:
         - Admin
@@ -6469,24 +7453,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '409':
           description: Duplicate code
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Duplicate code
+                code: VALIDATION_ERROR
   /admin/lessons/{lessonId}:
     get:
       tags:
@@ -6528,24 +7528,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
     patch:
       tags:
         - Admin
@@ -6592,24 +7608,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
     delete:
       tags:
         - Admin
@@ -6637,24 +7669,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
   /admin/lessons/{lessonId}/publish:
     post:
       tags:
@@ -6696,30 +7744,50 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
         '422':
           description: LESSON_NOT_PUBLISHABLE (missing content, quiz or practical activity)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: LESSON_NOT_PUBLISHABLE (missing content, quiz or practical activity)
+                code: LESSON_NOT_PUBLISHABLE
   /admin/lessons/{lessonId}/unpublish:
     post:
       tags:
@@ -6761,24 +7829,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
   /admin/activities:
     get:
       tags:
@@ -6852,18 +7936,30 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
     post:
       tags:
         - Admin
@@ -6900,24 +7996,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '422':
           description: Violates activity rules (simulation_template, lesson_id)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Violates activity rules (simulation_template, lesson_id)
+                code: VALIDATION_ERROR
   /admin/activities/{activityId}:
     get:
       tags:
@@ -6959,24 +8071,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
     patch:
       tags:
         - Admin
@@ -7023,24 +8151,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
     delete:
       tags:
         - Admin
@@ -7068,24 +8212,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
   /admin/activities/{activityId}/hints:
     put:
       tags:
@@ -7135,30 +8295,50 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
         '422':
           description: Hints are not allowed for diagnostic, challenge or quiz activities
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Hints are not allowed for diagnostic, challenge or quiz activities
+                code: VALIDATION_ERROR
   /admin/activities/{activityId}/misconceptions:
     put:
       tags:
@@ -7208,24 +8388,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
   /admin/misconceptions:
     get:
       tags:
@@ -7286,18 +8482,30 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
     post:
       tags:
         - Admin
@@ -7334,24 +8542,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '409':
           description: Duplicate code
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Duplicate code
+                code: VALIDATION_ERROR
   /admin/misconceptions/{misconceptionId}:
     patch:
       tags:
@@ -7399,24 +8623,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
     delete:
       tags:
         - Admin
@@ -7444,24 +8684,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
   /admin/achievements:
     post:
       tags:
@@ -7499,24 +8755,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '409':
           description: Duplicate code
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Duplicate code
+                code: VALIDATION_ERROR
   /admin/achievements/{achievementId}:
     patch:
       tags:
@@ -7564,24 +8836,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
   /admin/reports/summary:
     get:
       tags:
@@ -7614,12 +8902,20 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
   /admin/audit-logs:
     get:
       tags:
@@ -7692,18 +8988,30 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
   /admin/privacy/deletion-requests:
     get:
       tags:
@@ -7761,18 +9069,30 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
   /admin/privacy/deletion-requests/{requestId}/approve:
     post:
       tags:
@@ -7814,30 +9134,50 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
         '409':
           description: Request is not pending
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Request is not pending
+                code: VALIDATION_ERROR
   /admin/privacy/deletion-requests/{requestId}/reject:
     post:
       tags:
@@ -7879,27 +9219,47 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
         '401':
           description: Missing or invalid access token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
         '403':
           description: Not allowed for this role or account status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
         '409':
           description: Request is not pending
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Request is not pending
+                code: VALIDATION_ERROR

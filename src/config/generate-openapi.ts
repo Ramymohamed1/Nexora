@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import yaml from 'js-yaml';
-
 type SchemaObj = Record<string, unknown>;
 
 const ref = (name: string): SchemaObj => ({ $ref: `#/components/schemas/${name}` });
@@ -672,6 +671,20 @@ interface AddOptions {
   errors?: Record<string, string>;
 }
 
+const DEFAULT_ERROR_CODE: Record<string, string> = {
+  '400': 'VALIDATION_ERROR',
+  '401': 'UNAUTHORIZED',
+  '403': 'FORBIDDEN',
+  '404': 'NOT_FOUND',
+  '409': 'VALIDATION_ERROR',
+  '410': 'CODE_EXPIRED',
+  '422': 'VALIDATION_ERROR',
+  '429': 'RATE_LIMITED',
+};
+// Picks the specific error code named in the description, else the default for that status.
+const errorCodeFor = (status: string, text: string): string =>
+  ERROR_CODES.find((code) => text.includes(code)) ?? DEFAULT_ERROR_CODE[status] ?? 'VALIDATION_ERROR';
+
 const paths: Record<string, Record<string, SchemaObj>> = {};
 const usedOperationIds = new Set<string>();
 
@@ -748,9 +761,15 @@ const add = (
       : { description: 'Success' },
   };
   [...codes].sort().forEach((c) => {
+    const text = errors[c] ?? ERROR_TEXT[c] ?? 'Error';
     responses[c] = {
-      description: errors[c] ?? ERROR_TEXT[c] ?? 'Error',
-      content: { 'application/json': { schema: ref('Error') } },
+      description: text,
+      content: {
+        'application/json': {
+          schema: ref('Error'),
+          example: { success: false, message: text, code: errorCodeFor(c, text) },
+        },
+      },
     };
   });
   op.responses = responses;
