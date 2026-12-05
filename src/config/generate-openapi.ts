@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import yaml from 'js-yaml';
+
 type SchemaObj = Record<string, unknown>;
 
 const ref = (name: string): SchemaObj => ({ $ref: `#/components/schemas/${name}` });
@@ -53,13 +54,13 @@ const ERROR_CODES = [
   'NOT_FOUND',
   'INVALID_CREDENTIALS',
   'ACCOUNT_SUSPENDED',
-  'ACCOUNT_PENDING_PARENT_LINK',
+  'PARENT_LINK_REQUIRED',
   'USERNAME_TAKEN',
   'EMAIL_TAKEN',
   'AGE_OUT_OF_RANGE',
   'CODE_INVALID',
   'CODE_EXPIRED',
-  'CODE_NOT_APPROVED',
+  'PARENT_APPROVAL_PENDING',
   'CODE_ATTEMPTS_EXCEEDED',
   'PARENT_LIMIT_REACHED',
   'LINK_ALREADY_EXISTS',
@@ -208,15 +209,16 @@ const schemas: Record<string, SchemaObj> = {
     identifier: str({ description: 'Students: username. Parents/admins: username or email.' }),
     password: str(),
   }),
-  RefreshRequest: obj({ refreshToken: str() }),
+  RefreshRequest: obj({ refreshToken: str({ description: 'The opaque refresh token received at login or at the previous refresh' }) }),
   AuthResponse: obj({
-    accessToken: str(),
-    refreshToken: str(),
+    accessToken: str({ description: 'Stateless JWT, valid 15 minutes.' }),
+    refreshToken: str({ description: 'Random opaque token (not a JWT), valid 7 days, rotated on every refresh. Stored hashed in the refresh_token table.' }),
+    scope: enumType('full', 'link_only'),
     user: ref('User'),
-  }),
+  }, ['accessToken', 'refreshToken', 'scope', 'user'], 'scope = link_only for students in pending_parent_link: only the endpoints marked x-allowed-while-pending are usable.'),
   PasswordResetRequest: obj({
     username: str({
-      description: "For students the code is sent to the parent's email; for parents/admins to their own email.",
+      description: "Students: the code is sent to the linked parent's email; if no parent is linked yet (pending_parent_link), to the parent_email of the open link code. Parents/admins: to their own email.",
     }),
   }),
   PasswordResetConfirm: obj({
@@ -262,9 +264,16 @@ const schemas: Record<string, SchemaObj> = {
   ResetChildPasswordRequest: obj({ new_password: str({ minLength: 8, maxLength: 72 }) }),
 
   // ---------- Parent <-> student linking ----------
-  ParentLinkInvitationRequest: obj({
-    parent_email: str({ format: 'email', description: 'Parent email (lowercase). Replaces any open code for the same email.' }),
-  }),
+  ParentLinkInvitationRequest: obj(
+    {
+      parent_email: str({
+        format: 'email',
+        description:
+          'Optional. Omitted = resend to the email the current code was sent to. Sent and different = change of email: the old open code is marked replaced_at and the new code goes to the new email.',
+      }),
+    },
+    []
+  ),
   ParentLinkInvitation: obj({
     parent_email: str({ format: 'email' }),
     expires_at: TS,
@@ -389,12 +398,12 @@ const schemas: Record<string, SchemaObj> = {
     hint_order: int({ minimum: 1, maximum: 3 }),
     ...bilingReq('hint_text'),
   }),
-  // Student-facing: the answer key is removed from payload_json by the backend.
+
   StudentActivity: obj(
     activityProps('Question text, options and media only. The answer key is NEVER included.'),
     ['id', 'lesson_id', 'skill_id', 'type', 'question_set', 'simulation_template', 'variant_number', 'difficulty', 'title_ar', 'title_en', 'is_published', 'payload_json']
   ),
-  // Admin-facing: full payload including the answer key.
+  
   Activity: obj(
     activityProps('Full payload including the answer key (admin only).'),
     ['id', 'lesson_id', 'skill_id', 'type', 'question_set', 'simulation_template', 'variant_number', 'difficulty', 'title_ar', 'title_en', 'is_published', 'payload_json']
@@ -681,7 +690,6 @@ const DEFAULT_ERROR_CODE: Record<string, string> = {
   '422': 'VALIDATION_ERROR',
   '429': 'RATE_LIMITED',
 };
-// Picks the specific error code named in the description, else the default for that status.
 const errorCodeFor = (status: string, text: string): string =>
   ERROR_CODES.find((code) => text.includes(code)) ?? DEFAULT_ERROR_CODE[status] ?? 'VALIDATION_ERROR';
 
@@ -719,6 +727,10 @@ const add = (
     errors = {},
   }: AddOptions = {}
 ) => {
+  const errs: Record<string, string> = { ...errors };
+  if (roles?.includes('student') && !pendingOk && !errs['403']) {
+    errs['403'] = 'PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role';
+  }
   const opId = operationId(method, routePath);
   if (usedOperationIds.has(opId)) throw new Error(`Duplicate operationId: ${opId}`);
   usedOperationIds.add(opId);
@@ -728,7 +740,7 @@ const add = (
   if (description) notes.push(description);
   if (roles) notes.push(`Allowed roles: ${roles.join(', ')}.`);
   if (roles?.includes('student') && !pendingOk) {
-    notes.push('Students in pending_parent_link status receive 403 ACCOUNT_PENDING_PARENT_LINK.');
+    notes.push('Students in pending_parent_link status (limited link_only token) receive 403 PARENT_LINK_REQUIRED.');
   }
   if (pendingOk) notes.push('Also available while the student is in pending_parent_link status.');
   if (notes.length) op.description = notes.join('\n\n');
@@ -753,7 +765,7 @@ const add = (
   if (!isPublic) codes.add('401');
   if (roles) codes.add('403');
   if (hasPathParams) codes.add('404');
-  Object.keys(errors).forEach((c) => codes.add(c));
+  Object.keys(errs).forEach((c) => codes.add(c));
 
   const responses: Record<string, SchemaObj> = {
     [success]: resp
@@ -761,7 +773,7 @@ const add = (
       : { description: 'Success' },
   };
   [...codes].sort().forEach((c) => {
-    const text = errors[c] ?? ERROR_TEXT[c] ?? 'Error';
+    const text = errs[c] ?? ERROR_TEXT[c] ?? 'Error';
     responses[c] = {
       description: text,
       content: {
@@ -788,7 +800,7 @@ add('/auth/register', 'post', 'Auth', 'Register a student or parent account', {
   body: ref('RegisterRequest'),
   resp: ok(ref('AuthResponse')),
   description:
-    'Student: registers with username + birth_date + parent_email. The account is created as `pending_parent_link` with an `activation_deadline` (1 week). The system generates a link code and emails it, with the website link, to parent_email; the code is never returned to the student. Unlinked student accounts are deleted after the deadline.\n\nParent: creates a parent account (the email must match the address the code was sent to in order to approve a code).',
+    'Student: registers with username + birth_date + parent_email. The account is created as `pending_parent_link` with an `activation_deadline` (1 week). The system generates a link code (valid 48 hours, never beyond the activation deadline) and emails it, with the website link, to parent_email; the code is never returned to the student. The response contains a limited token (scope = link_only) so the student can enter the code later. Unlinked student accounts are deleted after the deadline.\n\nParent: creates a parent account (the email must match the address the code was sent to in order to approve a code).',
   bodyExamples: {
     student: {
       role: 'student',
@@ -818,32 +830,34 @@ add('/auth/login', 'post', 'Auth', 'Log in', {
   body: ref('LoginRequest'),
   resp: ok(ref('AuthResponse')),
   description:
-    'Students log in with their username. A student in `pending_parent_link` can log in but is limited to the linking endpoints (assumption A2).',
+    'Students log in with their username. A student in `pending_parent_link` receives a limited token (scope = link_only) and can only use the endpoints marked x-allowed-while-pending; every other endpoint returns 403 PARENT_LINK_REQUIRED. Returns an access token (15 min) and an opaque refresh token (7 days).',
   errors: { '401': 'INVALID_CREDENTIALS', '403': 'ACCOUNT_SUSPENDED', '429': 'RATE_LIMITED' },
 });
 add('/auth/refresh', 'post', 'Auth', 'Refresh the access token', {
   isPublic: true,
   body: ref('RefreshRequest'),
   resp: ok(ref('AuthResponse')),
-  description: 'Assumption A1: refresh tokens are stateless JWTs (no refresh_token table in the schema).',
-  errors: { '401': 'Refresh token invalid or expired' },
+  description:
+    'Rotation: every call returns a NEW refresh token and revokes the old one. Reusing an already-rotated token revokes the whole token family (stolen-token protection). The account status is re-read from the database, so a student who just got linked receives a full-scope token without logging in again.',
+  errors: { '401': 'Refresh token invalid, expired, revoked or reused', '403': 'ACCOUNT_SUSPENDED' },
 });
 add('/auth/logout', 'post', 'Auth', 'Log out', {
   body: ref('RefreshRequest'),
   pendingOk: true,
-  description: 'Assumption A1: the client discards its tokens. Server-side revocation requires a refresh_token table.',
+  description: 'Revokes the refresh token family of this device session. The access token expires on its own (max 15 minutes).',
 });
 add('/auth/password-reset/request', 'post', 'Auth', 'Request a password reset code', {
   isPublic: true,
   success: '202',
   body: ref('PasswordResetRequest'),
   description:
-    'Always returns 202, whether or not the username exists. For students the code goes to the parent email.',
+    'Always returns 202, whether or not the username exists. Students: the code goes to the linked parent email, or to the parent_email of the open link code while the student is still pending_parent_link. Parents/admins: to their own email.',
   errors: { '429': 'RATE_LIMITED' },
 });
 add('/auth/password-reset/confirm', 'post', 'Auth', 'Confirm the reset code and set a new password', {
   isPublic: true,
   body: ref('PasswordResetConfirm'),
+  description: 'On success all refresh tokens of the user are revoked, so every device is logged out.',
   errors: { '410': 'CODE_EXPIRED', '429': 'CODE_ATTEMPTS_EXCEEDED' },
 });
 add('/auth/me', 'get', 'Auth', 'Get the current user', { resp: ok(ref('User')), pendingOk: true });
@@ -859,14 +873,14 @@ add('/student/links', 'get', 'Parent Linking', 'List the student\'s parent links
   pendingOk: true,
   resp: ok(arr(ref('ParentStudentLink'))),
 });
-add('/student/link-codes/resend', 'post', 'Parent Linking', 'Send (or resend) a link code to a parent email', {
+add('/student/link-codes/resend', 'post', 'Parent Linking', 'Resend the link code, or change the parent email', {
   roles: S,
   pendingOk: true,
   success: '201',
   body: ref('ParentLinkInvitationRequest'),
   resp: ok(ref('ParentLinkInvitation')),
   description:
-    'Also used to add a second parent, or to change a wrong email. Any open code for the same parent_email is replaced (replaced_at). A student can have at most 2 linked parents.',
+    'Use it when the code expired, was locked after 5 wrong attempts, or the student typed a wrong parent email at registration (the student stays locked until the account is deleted after 7 days). parent_email is optional: omitted = same email; a different email replaces the open code (replaced_at) and a new code is emailed to the new address. The same request is also used to invite a second parent after the first one is linked (at most 2 linked parents). Every call counts against the same resend rate limit. The new code is valid 48 hours (never beyond activation_deadline).',
   errors: { '409': 'PARENT_LIMIT_REACHED', '429': 'RATE_LIMITED' },
 });
 add('/parent/link-codes/approve', 'post', 'Parent Linking', 'Parent approves the link code received by email', {
@@ -892,7 +906,7 @@ add('/student/link-codes/confirm', 'post', 'Parent Linking', 'Student enters the
     'confirm=true activates the link (confirmed_at) and the student account becomes `active`. confirm=false rejects it.',
   errors: {
     '404': 'CODE_INVALID',
-    '409': 'CODE_NOT_APPROVED (the parent has not approved yet)',
+    '409': 'PARENT_APPROVAL_PENDING (the parent has not approved yet)',
     '410': 'CODE_EXPIRED',
     '429': 'CODE_ATTEMPTS_EXCEEDED',
   },
@@ -903,7 +917,7 @@ add('/links/{linkId}/revoke', 'post', 'Parent Linking', 'Revoke a parent-student
   params: [pathParam('linkId')],
   resp: ok(ref('ParentStudentLink')),
   description:
-    'Records revoked_at and revoked_by (parent / student / admin). If one parent leaves, the other parent keeps access.',
+    'Records revoked_at and revoked_by (parent / student / admin). If one parent leaves, the other parent keeps access. When a parent revokes a link, the affected student sessions are closed.',
 });
 
 // ===== Student =====
@@ -1183,6 +1197,7 @@ add('/admin/users', 'get', ADM, 'List users', {
 });
 add('/admin/users/{userId}', 'patch', ADM, 'Update a user\'s role or account status', {
   roles: A,
+  description: 'Setting account_status = suspended revokes all refresh tokens of the user immediately.',
   params: [pathParam('userId')],
   body: ref('AdminUpdateUserRequest'),
   resp: ok(ref('User')),
@@ -1301,7 +1316,7 @@ const spec = {
     title: 'Nexora Adaptive Learning Platform API',
     version: '1.0.0',
     description:
-      'REST API of the Nexora learning platform (students aged 10-18, parents, admins). Aligned with the agreed ERD, class diagram and PostgreSQL schema.\n\nConventions: every success response is `{ success: true, data, meta? }`; every error is `{ success: false, message, code, details? }`. Timestamps are ISO-8601 UTC. Lists support `page` and `limit`.\n\nStudent registration: username + birth_date + parent_email. The link code is emailed to the parent, who approves it; the student then enters the code and confirms. Unlinked student accounts are deleted after one week. A student can have at most 2 linked parents.',
+      'REST API of the Nexora learning platform (students aged 10-18, parents, admins). Aligned with the agreed ERD, class diagram and PostgreSQL schema.\n\nConventions: every success response is `{ success: true, data, meta? }`; every error is `{ success: false, message, code, details? }`. Timestamps are ISO-8601 UTC. Lists support `page` and `limit`.\n\nStudent registration: username + birth_date + parent_email. The link code is emailed to the parent, who approves it; the student then enters the code and confirms. Unlinked student accounts are deleted after one week. A student can have at most 2 linked parents. Link codes are valid 48 hours.\n\nAuthentication: access token = stateless JWT (15 min); refresh token = opaque random token (7 days) stored hashed in the refresh_token table and rotated on every refresh. Students in pending_parent_link get a limited token (scope = link_only); other endpoints answer 403 PARENT_LINK_REQUIRED.',
   },
   servers: [{ url: 'http://localhost:3000/api/v1', description: 'Local Development' }],
   security: [{ bearerAuth: [] }],
