@@ -2,18 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import yaml from 'js-yaml';
 
-/**
- * Nexora API contract generator.
- * Source of truth: agreed ERD + class diagram + nexora_schema.sql.
- *
- * OPEN DECISIONS (pending team leader) - written as ASSUMPTIONS, easy to change:
- *  A1. Refresh tokens: stateless JWT (no refresh_token table exists in the schema).
- *  A2. A student in `pending_parent_link` CAN log in, with access limited to the
- *      endpoints marked `x-allowed-while-pending: true`; everything else -> 403
- *      ACCOUNT_PENDING_PARENT_LINK.
- *  A3. Link-code lifetime is not fixed: clients must rely on `expires_at`.
- */
-
 type SchemaObj = Record<string, unknown>;
 
 const ref = (name: string): SchemaObj => ({ $ref: `#/components/schemas/${name}` });
