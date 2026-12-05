@@ -1,0 +1,50 @@
+{
+  "name": "nexora-2",
+  "version": "1.0.0",
+  "description": "An adaptive practical computer-skills learning platform for learners aged 10–18, using behavioral evidence and skill graphs to personalize the learning journey",
+  "main": "index.js",
+ 
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "start": "tsx src/server.ts",
+    "openapi": "tsx src/config/generate-openapi.ts"
+
+  },
+  
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Ramymohamed1/Nexora.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/Ramymohamed1/Nexora/issues"
+  },
+  "homepage": "https://github.com/Ramymohamed1/Nexora#readme",
+  "dependencies": {
+    "bcrypt": "^6.0.0",
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.8",
+    "express": "^5.3.0",
+    "helmet": "^8.3.0",
+    "js-yaml": "^5.5.0",
+    "jsonwebtoken": "^9.0.3",
+    "mongoose": "^9.11.3",
+    "swagger": "^0.7.5",
+    "swagger-ui-express": "^5.0.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/bcrypt": "^6.0.0",
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
+    "@types/js-yaml": "^4.0.9",
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/node": "^26.6.5",
+    "@types/swagger-ui-express": "^4.1.8",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}

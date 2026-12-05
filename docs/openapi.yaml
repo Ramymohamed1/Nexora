@@ -1,0 +1,4735 @@
+openapi: 3.1.0
+info:
+  title: Nexora Adaptive Learning Platform API
+  version: 1.0.0
+  description: 'API specification aligned '
+servers:
+  - url: http://localhost:3000/api/v1
+    description: Local Development
+security:
+  - bearerAuth: []
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    UserRole:
+      type: string
+      enum:
+        - student
+        - parent
+        - admin
+    AccountStatus:
+      type: string
+      enum:
+        - pending_parent_link
+        - active
+        - suspended
+    PreferredLanguage:
+      type: string
+      enum:
+        - ar
+        - en
+    LearningMode:
+      type: string
+      enum:
+        - self_directed
+        - personalized
+    StudentAgeBand:
+      type: string
+      enum:
+        - 10-12
+        - 13-15
+        - 16-18
+    SkillAgeBand:
+      type: string
+      enum:
+        - 10-12
+        - 13-15
+        - 16-18
+        - 10-15
+        - 13-18
+    SkillDifficulty:
+      type: string
+      enum:
+        - beginner
+        - intermediate
+        - advanced
+    RequirementType:
+      type: string
+      enum:
+        - required
+        - recommended
+    LessonSkillRole:
+      type: string
+      enum:
+        - primary
+        - secondary
+        - review
+    LinkStatus:
+      type: string
+      enum:
+        - pending
+        - active
+        - revoked
+        - rejected
+        - expired
+    RevokedBy:
+      type: string
+      enum:
+        - parent
+        - student
+        - admin
+    SubscriptionPlan:
+      type: string
+      enum:
+        - monthly
+        - annual
+    SubscriptionStatus:
+      type: string
+      enum:
+        - pending
+        - active
+        - cancelled
+        - expired
+    DeletionStatus:
+      type: string
+      enum:
+        - pending
+        - approved
+        - completed
+        - rejected
+    ActivityType:
+      type: string
+      enum:
+        - single_choice
+        - multiple_select
+        - true_false
+        - scenario
+        - practical_task
+        - troubleshooting
+        - simulation
+        - mission_step
+    QuestionSet:
+      type: string
+      enum:
+        - practice
+        - quiz
+        - alternative
+        - activity
+        - diagnostic
+        - challenge
+    ActivityDifficulty:
+      type: string
+      enum:
+        - easy
+        - medium
+        - hard
+    DiagnosticStatus:
+      type: string
+      enum:
+        - in_progress
+        - completed
+        - abandoned
+    MasteryStatus:
+      type: string
+      enum:
+        - locked
+        - unlocked
+        - unlocked_by_challenge
+    ConfidenceLevel:
+      type: string
+      enum:
+        - low
+        - medium
+        - high
+    MasteryBand:
+      type: string
+      enum:
+        - not_enough_evidence
+        - beginning
+        - developing
+        - nearly_mastered
+        - mastered
+    GapSeverity:
+      type: string
+      enum:
+        - low
+        - medium
+        - high
+    RecommendationType:
+      type: string
+      enum:
+        - alternative_question
+        - continue_lesson
+        - reinforcement
+        - independent_practice
+        - mission
+        - new_skill
+        - challenge
+        - prerequisite_review
+        - diagnostic
+        - start_here
+        - none
+    OutcomeStatus:
+      type: string
+      enum:
+        - pending
+        - accepted
+        - declined
+        - completed
+    Error:
+      type: object
+      properties:
+        success:
+          type: boolean
+          const: false
+        message:
+          type: string
+        code:
+          type: string
+        details:
+          type: array
+          items:
+            type: object
+            properties:
+              field:
+                type: string
+              message:
+                type: string
+            required:
+              - field
+              - message
+      required:
+        - success
+        - message
+        - code
+    User:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        username:
+          type: string
+          maxLength: 50
+        email:
+          type:
+            - string
+            - 'null'
+          format: email
+        role:
+          $ref: '#/components/schemas/UserRole'
+        account_status:
+          $ref: '#/components/schemas/AccountStatus'
+        preferred_language:
+          $ref: '#/components/schemas/PreferredLanguage'
+        activation_deadline:
+          type:
+            - string
+            - 'null'
+          format: date-time
+          description: ISO-8601 UTC timestamp
+        created_at:
+          type: string
+          format: date-time
+          description: ISO-8601 UTC timestamp
+      required:
+        - id
+        - username
+        - email
+        - role
+        - account_status
+        - preferred_language
+        - activation_deadline
+        - created_at
+    RegisterStudentRequest:
+      type: object
+      properties:
+        role:
+          type: string
+          const: student
+        username:
+          type: string
+          minLength: 3
+          maxLength: 50
+        password:
+          type: string
+          minLength: 8
+          maxLength: 255
+        display_name:
+          type: string
+          maxLength: 100
+        birth_date:
+          type: string
+          format: date
+          description: YYYY-MM-DD
+        guardian_email:
+          type: string
+          format: email
+          description: Required when student is under 13
+        preferred_language:
+          $ref: '#/components/schemas/PreferredLanguage'
+      required:
+        - role
+        - username
+        - password
+        - display_name
+        - birth_date
+    RegisterParentRequest:
+      type: object
+      properties:
+        role:
+          type: string
+          const: parent
+        username:
+          type: string
+          minLength: 3
+          maxLength: 50
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 8
+          maxLength: 255
+        display_name:
+          type: string
+          maxLength: 100
+        phone:
+          type: string
+          maxLength: 30
+        preferred_language:
+          $ref: '#/components/schemas/PreferredLanguage'
+      required:
+        - role
+        - username
+        - email
+        - password
+        - display_name
+    RegisterRequest:
+      oneOf:
+        - $ref: '#/components/schemas/RegisterStudentRequest'
+        - $ref: '#/components/schemas/RegisterParentRequest'
+      discriminator:
+        propertyName: role
+        mapping:
+          student: '#/components/schemas/RegisterStudentRequest'
+          parent: '#/components/schemas/RegisterParentRequest'
+    LoginRequest:
+      type: object
+      properties:
+        identifier:
+          type: string
+          description: Username or email
+        password:
+          type: string
+      required:
+        - identifier
+        - password
+    RefreshRequest:
+      type: object
+      properties:
+        refreshToken:
+          type: string
+      required:
+        - refreshToken
+    AuthResponse:
+      type: object
+      properties:
+        accessToken:
+          type:
+            - string
+            - 'null'
+        refreshToken:
+          type:
+            - string
+            - 'null'
+        user:
+          $ref: '#/components/schemas/User'
+      required:
+        - accessToken
+        - refreshToken
+        - user
+    PasswordResetRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+      required:
+        - email
+    PasswordResetConfirm:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        code:
+          type: string
+        newPassword:
+          type: string
+          minLength: 8
+          maxLength: 255
+      required:
+        - email
+        - code
+        - newPassword
+    UpdateLanguageRequest:
+      type: object
+      properties:
+        preferred_language:
+          $ref: '#/components/schemas/PreferredLanguage'
+      required:
+        - preferred_language
+    StudentProfile:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        user_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        display_name:
+          type: string
+          maxLength: 100
+        birth_date:
+          type: string
+          format: date
+          description: YYYY-MM-DD
+        grade_band:
+          anyOf:
+            - $ref: '#/components/schemas/StudentAgeBand'
+            - type: 'null'
+        learning_mode:
+          $ref: '#/components/schemas/LearningMode'
+        diagnostic_completed:
+          type: boolean
+        onboarding_completed:
+          type: boolean
+        xp_points:
+          type: integer
+          minimum: 0
+        streak_days:
+          type: integer
+          minimum: 0
+        daily_goal_minutes:
+          type: integer
+          minimum: 1
+      required:
+        - id
+        - user_id
+        - display_name
+        - birth_date
+        - grade_band
+        - learning_mode
+        - diagnostic_completed
+        - onboarding_completed
+        - xp_points
+        - streak_days
+        - daily_goal_minutes
+    UpdateStudentProfileRequest:
+      type: object
+      properties:
+        display_name:
+          type: string
+          maxLength: 100
+        learning_mode:
+          $ref: '#/components/schemas/LearningMode'
+        onboarding_completed:
+          type: boolean
+        daily_goal_minutes:
+          type: integer
+          minimum: 1
+    ParentProfile:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        user_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        display_name:
+          type: string
+          maxLength: 100
+        phone:
+          type:
+            - string
+            - 'null'
+          maxLength: 30
+      required:
+        - id
+        - user_id
+        - display_name
+        - phone
+    GenerateLinkCodeRequest:
+      type: object
+      properties:
+        parent_email:
+          type: string
+          format: email
+      required:
+        - parent_email
+    LinkCodeResponse:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        code:
+          type: string
+          description: Valid 15 minutes, single-use
+        parent_email:
+          type: string
+          format: email
+        expires_at:
+          type: string
+          format: date-time
+          description: ISO-8601 UTC timestamp
+        created_at:
+          type: string
+          format: date-time
+          description: ISO-8601 UTC timestamp
+      required:
+        - id
+        - code
+        - parent_email
+        - expires_at
+        - created_at
+    SubmitLinkCodeRequest:
+      type: object
+      properties:
+        code:
+          type: string
+      required:
+        - code
+    ParentStudentLink:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        parent_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        student_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        link_code_id:
+          type:
+            - integer
+            - 'null'
+          format: int32
+          minimum: 1
+          example: 1
+        status:
+          $ref: '#/components/schemas/LinkStatus'
+        created_at:
+          type: string
+          format: date-time
+          description: ISO-8601 UTC timestamp
+        expires_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+          description: ISO-8601 UTC timestamp
+        confirmed_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+          description: ISO-8601 UTC timestamp
+        revoked_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+          description: ISO-8601 UTC timestamp
+        revoked_by:
+          anyOf:
+            - $ref: '#/components/schemas/RevokedBy'
+            - type: 'null'
+      required:
+        - id
+        - parent_id
+        - student_id
+        - link_code_id
+        - status
+        - created_at
+        - expires_at
+        - confirmed_at
+        - revoked_at
+        - revoked_by
+    RespondLinkRequest:
+      type: object
+      properties:
+        action:
+          type: string
+          enum:
+            - approve
+            - reject
+      required:
+        - action
+    GuardianConsentRequest:
+      type: object
+      properties:
+        student_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        decision:
+          type: string
+          enum:
+            - granted
+            - refused
+      required:
+        - student_id
+        - decision
+    Subscription:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        student_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        parent_id:
+          type:
+            - integer
+            - 'null'
+          format: int32
+          minimum: 1
+          example: 1
+        plan:
+          $ref: '#/components/schemas/SubscriptionPlan'
+        status:
+          $ref: '#/components/schemas/SubscriptionStatus'
+        started_at:
+          type: string
+          format: date-time
+          description: ISO-8601 UTC timestamp
+        renews_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+          description: ISO-8601 UTC timestamp
+        cancelled_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+          description: ISO-8601 UTC timestamp
+        payment_provider:
+          type:
+            - string
+            - 'null'
+          maxLength: 50
+        provider_ref:
+          type:
+            - string
+            - 'null'
+          maxLength: 255
+      required:
+        - id
+        - student_id
+        - parent_id
+        - plan
+        - status
+        - started_at
+        - renews_at
+        - cancelled_at
+        - payment_provider
+        - provider_ref
+    CreateSubscriptionRequest:
+      type: object
+      properties:
+        student_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        plan:
+          $ref: '#/components/schemas/SubscriptionPlan'
+        payment_provider:
+          type: string
+          maxLength: 50
+        provider_ref:
+          type: string
+          maxLength: 255
+      required:
+        - student_id
+        - plan
+    DeletionRequest:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        student_id:
+          type:
+            - integer
+            - 'null'
+          format: int32
+          minimum: 1
+          example: 1
+        requested_by:
+          type:
+            - integer
+            - 'null'
+          format: int32
+          minimum: 1
+          example: 1
+        status:
+          $ref: '#/components/schemas/DeletionStatus'
+        requested_at:
+          type: string
+          format: date-time
+          description: ISO-8601 UTC timestamp
+        completed_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+          description: ISO-8601 UTC timestamp
+      required:
+        - id
+        - student_id
+        - requested_by
+        - status
+        - requested_at
+        - completed_at
+    CreateDeletionRequest:
+      type: object
+      properties:
+        student_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+      required:
+        - student_id
+    Domain:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        code:
+          type: string
+          maxLength: 50
+          example: HW
+        title_ar:
+          type: string
+        title_en:
+          type: string
+        order_index:
+          type: integer
+      required:
+        - id
+        - code
+        - title_ar
+        - title_en
+        - order_index
+    Competency:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        domain_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        title_ar:
+          type: string
+        title_en:
+          type: string
+        order_index:
+          type: integer
+      required:
+        - id
+        - domain_id
+        - title_ar
+        - title_en
+        - order_index
+    SkillPrerequisite:
+      type: object
+      properties:
+        skill_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        prerequisite_skill_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        requirement_type:
+          $ref: '#/components/schemas/RequirementType'
+      required:
+        - skill_id
+        - prerequisite_skill_id
+        - requirement_type
+    Skill:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        competency_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        code:
+          type: string
+          maxLength: 20
+          example: HW-01
+        title_ar:
+          type: string
+        title_en:
+          type: string
+        description_ar:
+          type:
+            - string
+            - 'null'
+        description_en:
+          type:
+            - string
+            - 'null'
+        age_band:
+          anyOf:
+            - $ref: '#/components/schemas/SkillAgeBand'
+            - type: 'null'
+        difficulty_level:
+          anyOf:
+            - $ref: '#/components/schemas/SkillDifficulty'
+            - type: 'null'
+        is_mvp:
+          type: boolean
+        is_published:
+          type: boolean
+        prerequisites:
+          type: array
+          items:
+            $ref: '#/components/schemas/SkillPrerequisite'
+      required:
+        - id
+        - competency_id
+        - code
+        - title_ar
+        - title_en
+        - is_mvp
+        - is_published
+    LessonSkillMapping:
+      type: object
+      properties:
+        lesson_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        skill_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        role_in_lesson:
+          $ref: '#/components/schemas/LessonSkillRole'
+        weight:
+          type: number
+          minimum: 0
+          maximum: 1
+      required:
+        - lesson_id
+        - skill_id
+        - role_in_lesson
+        - weight
+    Lesson:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        domain_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        unit:
+          type: string
+          maxLength: 10
+        code:
+          type: string
+          maxLength: 20
+        title_ar:
+          type: string
+        title_en:
+          type: string
+        objectives_ar:
+          type:
+            - string
+            - 'null'
+        objectives_en:
+          type:
+            - string
+            - 'null'
+        content_ar:
+          type:
+            - string
+            - 'null'
+        content_en:
+          type:
+            - string
+            - 'null'
+        is_premium:
+          type: boolean
+        is_published:
+          type: boolean
+        order_index:
+          type: integer
+        skills:
+          type: array
+          items:
+            $ref: '#/components/schemas/LessonSkillMapping'
+      required:
+        - id
+        - domain_id
+        - unit
+        - code
+        - title_ar
+        - title_en
+        - is_premium
+        - is_published
+        - order_index
+    LessonProgress:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        student_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        lesson_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        content_completed:
+          type: boolean
+        best_quiz_score:
+          type:
+            - number
+            - 'null'
+          minimum: 0
+          maximum: 100
+        practical_completed:
+          type: boolean
+        is_completed:
+          type: boolean
+          description: True when content_completed, practical_completed, and best_quiz_score >= 70
+        started_at:
+          type: string
+          format: date-time
+          description: ISO-8601 UTC timestamp
+        completed_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+          description: ISO-8601 UTC timestamp
+        updated_at:
+          type: string
+          format: date-time
+          description: ISO-8601 UTC timestamp
+      required:
+        - id
+        - student_id
+        - lesson_id
+        - content_completed
+        - best_quiz_score
+        - practical_completed
+        - is_completed
+        - started_at
+        - completed_at
+        - updated_at
+    UpdateLessonProgressRequest:
+      type: object
+      properties:
+        content_completed:
+          type: boolean
+        practical_completed:
+          type: boolean
+    ActivityHint:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        activity_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        hint_order:
+          type: integer
+          minimum: 1
+          maximum: 3
+        hint_text_ar:
+          type: string
+        hint_text_en:
+          type: string
+      required:
+        - id
+        - activity_id
+        - hint_order
+        - hint_text_ar
+        - hint_text_en
+    Activity:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        lesson_id:
+          type:
+            - integer
+            - 'null'
+          format: int32
+          minimum: 1
+          example: 1
+        skill_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        type:
+          $ref: '#/components/schemas/ActivityType'
+        question_set:
+          $ref: '#/components/schemas/QuestionSet'
+        simulation_template:
+          type:
+            - string
+            - 'null'
+          maxLength: 10
+        variant_number:
+          type: integer
+          minimum: 1
+        difficulty:
+          anyOf:
+            - $ref: '#/components/schemas/ActivityDifficulty'
+            - type: 'null'
+        title_ar:
+          type:
+            - string
+            - 'null'
+        title_en:
+          type:
+            - string
+            - 'null'
+        is_published:
+          type: boolean
+        payload_json:
+          type:
+            - object
+            - 'null'
+          additionalProperties: true
+      required:
+        - id
+        - lesson_id
+        - skill_id
+        - type
+        - question_set
+        - simulation_template
+        - variant_number
+        - difficulty
+        - title_ar
+        - title_en
+        - is_published
+        - payload_json
+    DiagnosticSession:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        student_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        form:
+          type: string
+          maxLength: 20
+        status:
+          $ref: '#/components/schemas/DiagnosticStatus'
+        answers_json:
+          type:
+            - object
+            - 'null'
+          additionalProperties: true
+        result_json:
+          type:
+            - object
+            - 'null'
+          additionalProperties: true
+        started_at:
+          type: string
+          format: date-time
+          description: ISO-8601 UTC timestamp
+        completed_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+          description: ISO-8601 UTC timestamp
+      required:
+        - id
+        - student_id
+        - form
+        - status
+        - answers_json
+        - result_json
+        - started_at
+        - completed_at
+    SubmitDiagnosticRequest:
+      type: object
+      properties:
+        form:
+          type: string
+          maxLength: 20
+        answers_json:
+          type: object
+          additionalProperties: true
+        complete:
+          type: boolean
+      required:
+        - form
+        - answers_json
+    Attempt:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+          minimum: 1
+          example: 101
+        student_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        activity_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        attempt_number:
+          type: integer
+          minimum: 1
+        is_correct:
+          type:
+            - boolean
+            - 'null'
+        mistakes_count:
+          type: integer
+          minimum: 0
+        time_spent_sec:
+          type: integer
+          minimum: 0
+        used_hint:
+          type: boolean
+        hints_used_count:
+          type: integer
+          minimum: 0
+        step_accuracy:
+          type:
+            - number
+            - 'null'
+          minimum: 0
+          maximum: 1
+        independence_score:
+          type:
+            - number
+            - 'null'
+          minimum: 0
+          maximum: 1
+        new_mastery:
+          type:
+            - number
+            - 'null'
+          minimum: 0
+          maximum: 1
+        student_answer:
+          type:
+            - object
+            - 'null'
+          additionalProperties: true
+        created_at:
+          type: string
+          format: date-time
+          description: ISO-8601 UTC timestamp
+      required:
+        - id
+        - student_id
+        - activity_id
+        - attempt_number
+        - is_correct
+        - mistakes_count
+        - time_spent_sec
+        - used_hint
+        - hints_used_count
+        - step_accuracy
+        - independence_score
+        - new_mastery
+        - student_answer
+        - created_at
+    CreateAttemptRequest:
+      type: object
+      properties:
+        activity_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        student_answer:
+          type: object
+          additionalProperties: true
+        mistakes_count:
+          type: integer
+          minimum: 0
+        time_spent_sec:
+          type: integer
+          minimum: 0
+        step_accuracy:
+          type: number
+          minimum: 0
+          maximum: 1
+      required:
+        - activity_id
+        - student_answer
+    RequestHintRequest:
+      type: object
+      properties:
+        attempt_id:
+          type: integer
+          format: int64
+          minimum: 1
+          example: 101
+        hint_order:
+          type: integer
+          minimum: 1
+          maximum: 3
+      required:
+        - attempt_id
+    SkillMastery:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        student_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        skill_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        status:
+          $ref: '#/components/schemas/MasteryStatus'
+        mastery_score:
+          type:
+            - number
+            - 'null'
+          minimum: 0
+          maximum: 1
+        comprehension_score:
+          type:
+            - number
+            - 'null'
+          minimum: 0
+          maximum: 1
+        confidence_level:
+          anyOf:
+            - $ref: '#/components/schemas/ConfidenceLevel'
+            - type: 'null'
+        observations_count:
+          type: integer
+          minimum: 0
+        attempt_count:
+          type: integer
+          minimum: 0
+        correct_count:
+          type: integer
+          minimum: 0
+        independent_practical_success:
+          type: boolean
+        next_action:
+          type:
+            - string
+            - 'null'
+        mastery_band:
+          $ref: '#/components/schemas/MasteryBand'
+        updated_at:
+          type: string
+          format: date-time
+          description: ISO-8601 UTC timestamp
+      required:
+        - id
+        - student_id
+        - skill_id
+        - status
+        - mastery_score
+        - comprehension_score
+        - confidence_level
+        - observations_count
+        - attempt_count
+        - correct_count
+        - independent_practical_success
+        - next_action
+        - mastery_band
+        - updated_at
+    LearningGap:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        student_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        skill_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        misconception_id:
+          type:
+            - integer
+            - 'null'
+          format: int32
+          minimum: 1
+          example: 1
+        gap_severity:
+          $ref: '#/components/schemas/GapSeverity'
+        is_resolved:
+          type: boolean
+        detected_at:
+          type: string
+          format: date-time
+          description: ISO-8601 UTC timestamp
+        resolved_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+          description: ISO-8601 UTC timestamp
+      required:
+        - id
+        - student_id
+        - skill_id
+        - misconception_id
+        - gap_severity
+        - is_resolved
+        - detected_at
+        - resolved_at
+    ChallengeAttemptRequest:
+      type: object
+      properties:
+        form:
+          type: string
+          maxLength: 20
+        answers_json:
+          type: object
+          additionalProperties: true
+      required:
+        - answers_json
+    ChallengeAttempt:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        student_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        skill_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        form:
+          type:
+            - string
+            - 'null'
+          maxLength: 20
+        score:
+          type:
+            - number
+            - 'null'
+          minimum: 0
+          maximum: 100
+        passed:
+          type: boolean
+        answers_json:
+          type:
+            - object
+            - 'null'
+          additionalProperties: true
+        started_at:
+          type: string
+          format: date-time
+          description: ISO-8601 UTC timestamp
+        completed_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+          description: ISO-8601 UTC timestamp
+      required:
+        - id
+        - student_id
+        - skill_id
+        - form
+        - score
+        - passed
+        - answers_json
+        - started_at
+        - completed_at
+    Recommendation:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        student_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        skill_id:
+          type:
+            - integer
+            - 'null'
+          format: int32
+          minimum: 1
+          example: 1
+        lesson_id:
+          type:
+            - integer
+            - 'null'
+          format: int32
+          minimum: 1
+          example: 1
+        activity_id:
+          type:
+            - integer
+            - 'null'
+          format: int32
+          minimum: 1
+          example: 1
+        type:
+          $ref: '#/components/schemas/RecommendationType'
+        tier:
+          type:
+            - integer
+            - 'null'
+          minimum: 0
+          maximum: 7
+        target_json:
+          type:
+            - object
+            - 'null'
+          additionalProperties: true
+        explanation_ar:
+          type:
+            - string
+            - 'null'
+        explanation_en:
+          type:
+            - string
+            - 'null'
+        reason_code:
+          type:
+            - string
+            - 'null'
+          maxLength: 40
+        rules_version:
+          type:
+            - string
+            - 'null'
+          maxLength: 30
+        score:
+          type:
+            - number
+            - 'null'
+        details_json:
+          type:
+            - object
+            - 'null'
+          additionalProperties: true
+        unseen:
+          type: boolean
+        difficulty_fit:
+          type:
+            - number
+            - 'null'
+        outcome_status:
+          $ref: '#/components/schemas/OutcomeStatus'
+        mastery_gain:
+          type:
+            - number
+            - 'null'
+        created_at:
+          type: string
+          format: date-time
+          description: ISO-8601 UTC timestamp
+        responded_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+          description: ISO-8601 UTC timestamp
+      required:
+        - id
+        - student_id
+        - skill_id
+        - lesson_id
+        - activity_id
+        - type
+        - tier
+        - target_json
+        - explanation_ar
+        - explanation_en
+        - reason_code
+        - rules_version
+        - score
+        - details_json
+        - unseen
+        - difficulty_fit
+        - outcome_status
+        - mastery_gain
+        - created_at
+        - responded_at
+    RespondRecommendationRequest:
+      type: object
+      properties:
+        outcome_status:
+          type: string
+          enum:
+            - accepted
+            - declined
+            - completed
+        unseen:
+          type: boolean
+      required:
+        - outcome_status
+    Achievement:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        code:
+          type: string
+          maxLength: 50
+        title_ar:
+          type: string
+        title_en:
+          type: string
+        description_ar:
+          type:
+            - string
+            - 'null'
+        description_en:
+          type:
+            - string
+            - 'null'
+        is_repeatable:
+          type: boolean
+      required:
+        - id
+        - code
+        - title_ar
+        - title_en
+        - description_ar
+        - description_en
+        - is_repeatable
+    StudentAchievement:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        student_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        achievement_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        skill_id:
+          type:
+            - integer
+            - 'null'
+          format: int32
+          minimum: 1
+          example: 1
+        domain_id:
+          type:
+            - integer
+            - 'null'
+          format: int32
+          minimum: 1
+          example: 1
+        repeat_no:
+          type: integer
+          minimum: 1
+        awarded_at:
+          type: string
+          format: date-time
+          description: ISO-8601 UTC timestamp
+        achievement:
+          $ref: '#/components/schemas/Achievement'
+      required:
+        - id
+        - student_id
+        - achievement_id
+        - skill_id
+        - domain_id
+        - repeat_no
+        - awarded_at
+    AdminUpdateUserRequest:
+      type: object
+      properties:
+        role:
+          $ref: '#/components/schemas/UserRole'
+        account_status:
+          $ref: '#/components/schemas/AccountStatus'
+    UpsertSkillRequest:
+      type: object
+      properties:
+        competency_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        code:
+          type: string
+          maxLength: 20
+        title_ar:
+          type: string
+        title_en:
+          type: string
+        description_ar:
+          type:
+            - string
+            - 'null'
+        description_en:
+          type:
+            - string
+            - 'null'
+        age_band:
+          $ref: '#/components/schemas/SkillAgeBand'
+        difficulty_level:
+          $ref: '#/components/schemas/SkillDifficulty'
+        bkt_p_init:
+          type: number
+          minimum: 0
+          maximum: 1
+        bkt_p_learn:
+          type: number
+          minimum: 0
+          maximum: 1
+        bkt_p_guess:
+          type: number
+          minimum: 0
+          maximum: 1
+        bkt_p_slip:
+          type: number
+          minimum: 0
+          maximum: 1
+        is_mvp:
+          type: boolean
+        is_published:
+          type: boolean
+      required:
+        - competency_id
+        - code
+        - title_ar
+        - title_en
+    SetPrerequisitesRequest:
+      type: object
+      properties:
+        prerequisites:
+          type: array
+          items:
+            type: object
+            properties:
+              prerequisite_skill_id:
+                type: integer
+                format: int32
+                minimum: 1
+                example: 1
+              requirement_type:
+                $ref: '#/components/schemas/RequirementType'
+            required:
+              - prerequisite_skill_id
+              - requirement_type
+      required:
+        - prerequisites
+    UpsertLessonRequest:
+      type: object
+      properties:
+        domain_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        unit:
+          type: string
+          maxLength: 10
+        code:
+          type: string
+          maxLength: 20
+        title_ar:
+          type: string
+        title_en:
+          type: string
+        objectives_ar:
+          type:
+            - string
+            - 'null'
+        objectives_en:
+          type:
+            - string
+            - 'null'
+        content_ar:
+          type:
+            - string
+            - 'null'
+        content_en:
+          type:
+            - string
+            - 'null'
+        is_premium:
+          type: boolean
+        is_published:
+          type: boolean
+        order_index:
+          type: integer
+        skills:
+          type: array
+          items:
+            type: object
+            properties:
+              skill_id:
+                type: integer
+                format: int32
+                minimum: 1
+                example: 1
+              role_in_lesson:
+                $ref: '#/components/schemas/LessonSkillRole'
+              weight:
+                type: number
+                minimum: 0
+                maximum: 1
+            required:
+              - skill_id
+              - role_in_lesson
+              - weight
+      required:
+        - domain_id
+        - unit
+        - code
+        - title_ar
+        - title_en
+    UpsertActivityRequest:
+      type: object
+      properties:
+        lesson_id:
+          type:
+            - integer
+            - 'null'
+          format: int32
+          minimum: 1
+          example: 1
+        skill_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        type:
+          $ref: '#/components/schemas/ActivityType'
+        question_set:
+          $ref: '#/components/schemas/QuestionSet'
+        simulation_template:
+          type: string
+          maxLength: 10
+        variant_number:
+          type: integer
+          minimum: 1
+        difficulty:
+          $ref: '#/components/schemas/ActivityDifficulty'
+        title_ar:
+          type:
+            - string
+            - 'null'
+        title_en:
+          type:
+            - string
+            - 'null'
+        is_published:
+          type: boolean
+        payload_json:
+          type: object
+          additionalProperties: true
+      required:
+        - skill_id
+        - type
+        - question_set
+    AuditLog:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+          minimum: 1
+          example: 101
+        actor_user_id:
+          type:
+            - integer
+            - 'null'
+          format: int32
+          minimum: 1
+          example: 1
+        action:
+          type: string
+          maxLength: 100
+        target_type:
+          type:
+            - string
+            - 'null'
+          maxLength: 50
+        target_id:
+          type:
+            - integer
+            - 'null'
+          format: int32
+          minimum: 1
+          example: 1
+        details_json:
+          type:
+            - object
+            - 'null'
+          additionalProperties: true
+        created_at:
+          type: string
+          format: date-time
+          description: ISO-8601 UTC timestamp
+      required:
+        - id
+        - actor_user_id
+        - action
+        - target_type
+        - target_id
+        - details_json
+        - created_at
+paths:
+  /health:
+    get:
+      tags:
+        - System
+      summary: Health check
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: object
+                    properties:
+                      status:
+                        type: string
+                        example: ok
+                    required:
+                      - status
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security: []
+  /auth/register:
+    post:
+      tags:
+        - Auth
+      summary: Register student or parent account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/AuthResponse'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security: []
+  /auth/login:
+    post:
+      tags:
+        - Auth
+      summary: Log in with username/email and password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/AuthResponse'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security: []
+  /auth/refresh:
+    post:
+      tags:
+        - Auth
+      summary: Refresh access token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/AuthResponse'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security: []
+  /auth/logout:
+    post:
+      tags:
+        - Auth
+      summary: Log out and revoke refresh session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+      responses:
+        '200':
+          description: Success
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /auth/password-reset/request:
+    post:
+      tags:
+        - Auth
+      summary: Request password reset code
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetRequest'
+      responses:
+        '202':
+          description: Success
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security: []
+  /auth/password-reset/confirm:
+    post:
+      tags:
+        - Auth
+      summary: Confirm password reset code and set new password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetConfirm'
+      responses:
+        '200':
+          description: Success
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security: []
+  /auth/me:
+    get:
+      tags:
+        - Auth
+      summary: Get current user and language preference
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/User'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /auth/me/language:
+    patch:
+      tags:
+        - Auth
+      summary: Switch preferred language (ar/en)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateLanguageRequest'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/User'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /student/profile:
+    get:
+      tags:
+        - Student
+      summary: Get student profile
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/StudentProfile'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    patch:
+      tags:
+        - Student
+      summary: Update student profile and learning mode
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateStudentProfileRequest'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/StudentProfile'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /student/progress:
+    get:
+      tags:
+        - Student
+      summary: Get student lesson progress
+      parameters:
+        - name: domainId
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+        - name: skillId
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum:
+              - completed
+              - in_progress
+              - not_started
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LessonProgress'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /student/mastery:
+    get:
+      tags:
+        - Mastery
+      summary: Get student skill mastery estimates
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SkillMastery'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /student/gaps:
+    get:
+      tags:
+        - Mastery
+      summary: Get student detected learning gaps
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LearningGap'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /student/achievements:
+    get:
+      tags:
+        - Achievements
+      summary: Get earned student achievements
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/StudentAchievement'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /diagnostics/current:
+    get:
+      tags:
+        - Assessments
+      summary: Get diagnostic assessment questions
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Activity'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /diagnostics/sessions:
+    post:
+      tags:
+        - Assessments
+      summary: Submit or save diagnostic session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmitDiagnosticRequest'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/DiagnosticSession'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /activities:
+    get:
+      tags:
+        - Activities
+      summary: List activities by lesson, skill, or question set
+      parameters:
+        - name: lessonId
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+        - name: skillId
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+        - name: questionSet
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/QuestionSet'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Activity'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /activities/{activityId}:
+    get:
+      tags:
+        - Activities
+      summary: Get activity details
+      parameters:
+        - name: activityId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/Activity'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /attempts:
+    post:
+      tags:
+        - Activities
+      summary: Submit an activity/quiz/practice attempt
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAttemptRequest'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/Attempt'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /attempts/hints:
+    post:
+      tags:
+        - Activities
+      summary: Request graduated hint (not allowed for quiz/diagnostic/challenge)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequestHintRequest'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/ActivityHint'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /skills/{skillId}/challenge:
+    post:
+      tags:
+        - Assessments
+      summary: Submit challenge (test-out) attempt to unlock a skill
+      parameters:
+        - name: skillId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChallengeAttemptRequest'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/ChallengeAttempt'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /student/recommendations:
+    get:
+      tags:
+        - Recommendations
+      summary: Get adaptive recommendations for student
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Recommendation'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /student/recommendations/{recommendationId}/respond:
+    post:
+      tags:
+        - Recommendations
+      summary: Accept, decline, or complete a recommendation
+      parameters:
+        - name: recommendationId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RespondRecommendationRequest'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/Recommendation'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /curriculum/domains:
+    get:
+      tags:
+        - Curriculum
+      summary: List curriculum domains
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Domain'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /curriculum/domains/{domainId}/competencies:
+    get:
+      tags:
+        - Curriculum
+      summary: List competencies in a domain
+      parameters:
+        - name: domainId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Competency'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /curriculum/skills:
+    get:
+      tags:
+        - Curriculum
+      summary: List published skills
+      parameters:
+        - name: competencyId
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+        - name: ageBand
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/SkillAgeBand'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Skill'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /curriculum/skills/{skillId}:
+    get:
+      tags:
+        - Curriculum
+      summary: Get skill details and prerequisites
+      parameters:
+        - name: skillId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/Skill'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /curriculum/lessons/{lessonId}:
+    get:
+      tags:
+        - Curriculum
+      summary: Get lesson details
+      parameters:
+        - name: lessonId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/Lesson'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /curriculum/lessons/{lessonId}/progress:
+    patch:
+      tags:
+        - Curriculum
+      summary: Update content or practical completion for a lesson
+      parameters:
+        - name: lessonId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateLessonProgressRequest'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/LessonProgress'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /student/link-codes:
+    post:
+      tags:
+        - Linking & Guardian
+      summary: Generate 15-minute parent linking code
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenerateLinkCodeRequest'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/LinkCodeResponse'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /student/link-requests:
+    get:
+      tags:
+        - Linking & Guardian
+      summary: List pending/recent linking requests for student
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ParentStudentLink'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /student/link-requests/{linkId}/respond:
+    post:
+      tags:
+        - Linking & Guardian
+      summary: Approve or reject a parent linking request
+      parameters:
+        - name: linkId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RespondLinkRequest'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/ParentStudentLink'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /parent/profile:
+    get:
+      tags:
+        - Linking & Guardian
+      summary: Get parent profile
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/ParentProfile'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /parent/link-requests:
+    post:
+      tags:
+        - Linking & Guardian
+      summary: Submit student linking code to create pending link request
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmitLinkCodeRequest'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/ParentStudentLink'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /parent/students:
+    get:
+      tags:
+        - Linking & Guardian
+      summary: List linked students for parent
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/StudentProfile'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /parent/students/{studentId}/progress:
+    get:
+      tags:
+        - Linking & Guardian
+      summary: View authorized linked student progress
+      parameters:
+        - name: studentId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+        - name: domainId
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+        - name: skillId
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum:
+              - completed
+              - in_progress
+              - not_started
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LessonProgress'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /parent/students/{studentId}/recommendations:
+    get:
+      tags:
+        - Linking & Guardian
+      summary: View permitted recommendations for linked student
+      parameters:
+        - name: studentId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Recommendation'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /parent/consents:
+    post:
+      tags:
+        - Linking & Guardian
+      summary: Grant or refuse guardian consent for a child under 13
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GuardianConsentRequest'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/User'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /associations/{linkId}:
+    delete:
+      tags:
+        - Linking & Guardian
+      summary: Revoke a parent-student association
+      parameters:
+        - name: linkId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '200':
+          description: Success
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /subscriptions:
+    get:
+      tags:
+        - Subscriptions & Privacy
+      summary: List subscriptions for linked students
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Subscription'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    post:
+      tags:
+        - Subscriptions & Privacy
+      summary: Subscribe a linked student to monthly or annual plan
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSubscriptionRequest'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/Subscription'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /subscriptions/{subscriptionId}/cancel:
+    post:
+      tags:
+        - Subscriptions & Privacy
+      summary: Cancel an active subscription
+      parameters:
+        - name: subscriptionId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/Subscription'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /privacy/deletion-requests:
+    post:
+      tags:
+        - Subscriptions & Privacy
+      summary: Request child account and learning data deletion
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateDeletionRequest'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/DeletionRequest'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/users:
+    get:
+      tags:
+        - Admin & Evaluation
+      summary: List platform users
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/User'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/users/{userId}:
+    patch:
+      tags:
+        - Admin & Evaluation
+      summary: Update user role or account status
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminUpdateUserRequest'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/User'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/skills:
+    post:
+      tags:
+        - Admin & Evaluation
+      summary: Create a skill
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertSkillRequest'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/Skill'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/skills/{skillId}/prerequisites:
+    put:
+      tags:
+        - Admin & Evaluation
+      summary: Replace skill prerequisites with cycle validation
+      parameters:
+        - name: skillId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetPrerequisitesRequest'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SkillPrerequisite'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/lessons:
+    post:
+      tags:
+        - Admin & Evaluation
+      summary: Create a lesson
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertLessonRequest'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/Lesson'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/lessons/{lessonId}/publish:
+    post:
+      tags:
+        - Admin & Evaluation
+      summary: Publish lesson after validating content, quiz, and practical activity
+      parameters:
+        - name: lessonId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/Lesson'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/activities:
+    post:
+      tags:
+        - Admin & Evaluation
+      summary: Create an activity or practical task
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertActivityRequest'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/Activity'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/reports/summary:
+    get:
+      tags:
+        - Admin & Evaluation
+      summary: Get basic administrative reports and metrics
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: object
+                    additionalProperties: true
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/audit-logs:
+    get:
+      tags:
+        - Admin & Evaluation
+      summary: View audit log records
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AuditLog'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/privacy/deletion-requests/{requestId}/approve:
+    post:
+      tags:
+        - Admin & Evaluation
+      summary: Approve child data deletion request
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/DeletionRequest'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation or business rule error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
