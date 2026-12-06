@@ -10,6 +10,8 @@ info:
     Student registration: username + birth_date + parent_email. The link code is emailed to the parent, who approves it; the student then enters the code and confirms. Unlinked student accounts are deleted after one week. A student can have at most 2 linked parents. Link codes are valid 48 hours.
 
     Authentication: access token = stateless JWT (15 min); refresh token = opaque random token (7 days) stored hashed in the refresh_token table and rotated on every refresh. Students in pending_parent_link get a limited token (scope = link_only); other endpoints answer 403 PARENT_LINK_REQUIRED.
+
+    Trust boundary (security rule): the server never trusts the app for anything that affects mastery, XP, badges or money. The app sends raw answers only; the server grades them, measures time and hints itself and updates mastery. Payments are confirmed only by the payment provider's signed webhook (HMAC), never by the app.
 servers:
   - url: http://localhost:3000/api/v1
     description: Local Development
@@ -40,6 +42,8 @@ tags:
     description: Parent profile and linked-student views
   - name: Subscriptions & Privacy
     description: Subscriptions and deletion requests
+  - name: Payments
+    description: Payment provider webhook
   - name: Admin
     description: Content, user and audit management
 components:
@@ -243,6 +247,8 @@ components:
         - PREREQUISITE_CYCLE
         - LESSON_NOT_PUBLISHABLE
         - RATE_LIMITED
+        - INVALID_SIGNATURE
+        - PAYMENT_PROVIDER_UNAVAILABLE
     Error:
       type: object
       properties:
@@ -726,7 +732,7 @@ components:
             - string
             - 'null'
           format: date-time
-          description: ISO-8601 UTC timestamp
+          description: Set by the server only after a verified payment webhook. While status = active it is the next renewal/charge date; once status = cancelled it is the END date of the paid period (the app must show "Premium ends on ...", not "renews on ...").
         cancelled_at:
           type:
             - string
@@ -738,11 +744,13 @@ components:
             - string
             - 'null'
           maxLength: 50
+          description: Set by the server, never by the app.
         provider_ref:
           type:
             - string
             - 'null'
           maxLength: 255
+          description: Payment provider order reference, set by the server.
       required:
         - id
         - student_id
@@ -754,6 +762,7 @@ components:
         - cancelled_at
         - payment_provider
         - provider_ref
+      description: 'status: pending (waiting for the first payment), active, cancelled (still valid until renews_at), expired (renews_at passed without a new payment). A student has at most one subscription in active or cancelled status at a time.'
     CreateSubscriptionRequest:
       type: object
       properties:
@@ -764,15 +773,35 @@ components:
           example: 1
         plan:
           $ref: '#/components/schemas/SubscriptionPlan'
-        payment_provider:
-          type: string
-          maxLength: 50
-        provider_ref:
-          type: string
-          maxLength: 255
       required:
         - student_id
         - plan
+      description: No payment data ever comes from the app. The server creates the payment with the provider and decides when the subscription becomes active.
+    SubscriptionCheckout:
+      type: object
+      properties:
+        subscription_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        checkout_url:
+          type:
+            - string
+            - 'null'
+          format: uri
+          description: The payment provider's own payment page (Paymob), not a page of ours. Card data never touches our server.
+        reactivated:
+          type: boolean
+          description: 'true when a cancelled subscription that is still valid was reactivated: same row, no payment now, checkout_url is null, and the next charge happens at renews_at as usual.'
+      required:
+        - subscription_id
+        - checkout_url
+        - reactivated
+    PaymentWebhookPayload:
+      type: object
+      additionalProperties: true
+      description: Provider-defined payload (Paymob transaction callback). Only trusted after the HMAC signature is verified.
     DeletionRequest:
       type: object
       properties:
@@ -1089,8 +1118,9 @@ components:
       properties:
         content_completed:
           type: boolean
-        practical_completed:
-          type: boolean
+      required:
+        - content_completed
+      description: Only the reading of the lesson content is reported by the app. practical_completed and best_quiz_score are computed by the server from graded attempts.
     ActivityHint:
       type: object
       properties:
@@ -1414,6 +1444,7 @@ components:
         - new_mastery
         - student_answer
         - created_at
+      description: Every number here (is_correct, mistakes_count, time_spent_sec, hints_used_count, step_accuracy, independence_score, new_mastery) is computed by the server. created_at is the server clock at the start of the attempt.
     StartAttemptRequest:
       type: object
       properties:
@@ -1430,26 +1461,10 @@ components:
         student_answer:
           type: object
           additionalProperties: true
-        mistakes_count:
-          type: integer
-          minimum: 0
-        time_spent_sec:
-          type: integer
-          minimum: 0
-        step_accuracy:
-          type: number
-          minimum: 0
-          maximum: 1
+          description: The raw answer only. For simulations / practical tasks send the log of the steps the student performed; the server re-evaluates it and computes the accuracy.
       required:
         - student_answer
-    RequestHintRequest:
-      type: object
-      properties:
-        hint_order:
-          type: integer
-          minimum: 1
-          maximum: 3
-          description: Defaults to the next unopened hint
+      description: The app sends the answer and nothing else. mistakes_count, step_accuracy, time_spent_sec and hints are computed by the server; any extra field is rejected with 400.
     SkillMastery:
       type: object
       properties:
@@ -1573,14 +1588,12 @@ components:
     ChallengeAttemptRequest:
       type: object
       properties:
-        form:
-          type: string
-          maxLength: 20
         answers_json:
           type: object
           additionalProperties: true
       required:
         - answers_json
+      description: Answers only. The server grades them and computes score and passed.
     ChallengeAttempt:
       type: object
       properties:
@@ -1762,11 +1775,11 @@ components:
           enum:
             - accepted
             - declined
-            - completed
         unseen:
           type: boolean
       required:
         - outcome_status
+      description: The student can only accept or decline. `completed` and mastery_gain are set by the server when the recommended activity is finished.
     Achievement:
       type: object
       properties:
@@ -3895,7 +3908,7 @@ paths:
       summary: Complete the session and score it
       operationId: postDiagnosticsSessionsBySessionIdComplete
       description: |-
-        Fills result_json, sets diagnostic_completed, and triggers initial mastery and recommendations.
+        The server scores the saved answers, fills result_json, sets diagnostic_completed, and triggers initial mastery and recommendations.
 
         Allowed roles: student.
 
@@ -4163,7 +4176,7 @@ paths:
       summary: Start an attempt on an activity
       operationId: postAttempts
       description: |-
-        Creates the attempt (is_correct = null) so hints can be opened before submitting.
+        Creates the attempt (is_correct = null) so hints can be opened before submitting. The server records the start time itself (created_at); the app never sends time.
 
         Allowed roles: student.
 
@@ -4239,7 +4252,7 @@ paths:
       summary: Open the next graduated hint
       operationId: postAttemptsByAttemptIdHints
       description: |-
-        Not allowed for quiz, diagnostic or challenge questions. At most 3 hints per activity.
+        No request body: the server decides which hint is next and counts the hints itself (hints_used_count). Not allowed for quiz, diagnostic or challenge questions. At most 3 hints per activity.
 
         Allowed roles: student.
 
@@ -4256,12 +4269,6 @@ paths:
             format: int64
             minimum: 1
             example: 101
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RequestHintRequest'
       responses:
         '201':
           description: Success
@@ -4335,7 +4342,7 @@ paths:
       summary: Submit the answer of an attempt
       operationId: postAttemptsByAttemptIdSubmit
       description: |-
-        Scores the attempt and returns the updated mastery, detected misconceptions, achievements awarded, and the next recommendation.
+        The app sends only the answer. The server grades it against the answer key it holds, computes mistakes_count, step_accuracy and time_spent_sec (submit time minus the created_at it recorded at start, capped at a sensible maximum so an attempt left open overnight does not distort mastery) and hints_used_count (from the hints it served), then updates mastery. The attempt is closed atomically (UPDATE ... WHERE id = :id AND is_correct IS NULL), so two parallel submits cannot both count. Returns the updated mastery, detected misconceptions, achievements awarded, and the next recommendation.
 
         Allowed roles: student.
 
@@ -4395,15 +4402,15 @@ paths:
                 message: Missing or invalid access token
                 code: UNAUTHORIZED
         '403':
-          description: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
+          description: The attempt belongs to another student
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
-                code: PARENT_LINK_REQUIRED
+                message: The attempt belongs to another student
+                code: FORBIDDEN
         '404':
           description: Resource not found
           content:
@@ -4510,7 +4517,7 @@ paths:
       summary: Submit a challenge (test-out) attempt
       operationId: postSkillsBySkillIdChallenge
       description: |-
-        A passed challenge unlocks the skill (status unlocked_by_challenge).
+        The server grades the answers and computes score and passed. A passed challenge unlocks the skill (status unlocked_by_challenge). A cooldown between failed attempts limits guessing against the answer key.
 
         Allowed roles: student.
 
@@ -4589,6 +4596,16 @@ paths:
                 success: false
                 message: Resource not found
                 code: NOT_FOUND
+        '429':
+          description: RATE_LIMITED (cooldown after a failed challenge attempt)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: RATE_LIMITED (cooldown after a failed challenge attempt)
+                code: RATE_LIMITED
   /student/recommendations:
     get:
       tags:
@@ -4643,7 +4660,7 @@ paths:
     post:
       tags:
         - Recommendations
-      summary: Accept, decline, or complete a recommendation
+      summary: Accept or decline a recommendation
       operationId: postStudentRecommendationsByRecommendationIdRespond
       description: |-
         Allowed roles: student.
@@ -5221,7 +5238,7 @@ paths:
       summary: Update content / practical completion of a lesson
       operationId: patchCurriculumLessonsByLessonIdProgress
       description: |-
-        is_completed is computed by the server (content + practical + quiz >= 70).
+        Only content_completed comes from the app. Practical completion and quiz score are computed by the server from graded attempts, and is_completed is computed by the server (content + practical + quiz >= 70).
 
         Allowed roles: student.
 
@@ -6004,9 +6021,16 @@ paths:
     post:
       tags:
         - Subscriptions & Privacy
-      summary: Subscribe a linked student (monthly or annual)
+      summary: Start (or reactivate) a subscription for a linked student
       operationId: postSubscriptions
-      description: 'Allowed roles: parent.'
+      description: |-
+        Step 1 of the payment flow. The app sends only { student_id, plan } and no payment data. The server checks that the parent is linked to the student.
+
+        New subscription: the student has no active or cancelled subscription. The server creates a `pending` subscription, asks the payment provider (Paymob) for a payment page for the right amount, and returns { subscription_id, checkout_url, reactivated: false }. The app opens checkout_url (the provider's page, not ours). The subscription becomes `active` only when the provider's signed webhook arrives (POST /payments/webhook); coming back to the app is never proof of payment.
+
+        Reactivation: the student still has a `cancelled` subscription whose renews_at is in the future. The same row goes back to `active` and automatic charging resumes; no new row and no payment now (checkout_url = null, reactivated = true). The next payment happens at renews_at as usual. This prevents paying twice for the same period (a unique index allows only one active or cancelled subscription per student).
+
+        Allowed roles: parent.
       x-roles:
         - parent
       requestBody:
@@ -6027,7 +6051,7 @@ paths:
                     type: boolean
                     const: true
                   data:
-                    $ref: '#/components/schemas/Subscription'
+                    $ref: '#/components/schemas/SubscriptionCheckout'
                 required:
                   - success
                   - data
@@ -6062,15 +6086,25 @@ paths:
                 message: NOT_LINKED
                 code: NOT_LINKED
         '409':
-          description: SUBSCRIPTION_ALREADY_ACTIVE
+          description: SUBSCRIPTION_ALREADY_ACTIVE (the student already has an active subscription)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: SUBSCRIPTION_ALREADY_ACTIVE
+                message: SUBSCRIPTION_ALREADY_ACTIVE (the student already has an active subscription)
                 code: SUBSCRIPTION_ALREADY_ACTIVE
+        '502':
+          description: PAYMENT_PROVIDER_UNAVAILABLE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: PAYMENT_PROVIDER_UNAVAILABLE
+                code: PAYMENT_PROVIDER_UNAVAILABLE
   /subscriptions/{subscriptionId}:
     get:
       tags:
@@ -6078,6 +6112,8 @@ paths:
       summary: Get a subscription
       operationId: getSubscriptionsBySubscriptionId
       description: |-
+        The app shows the status stored in the database here (for example on the "payment done" screen). Premium content is open while the subscription is `active`, or `cancelled` with renews_at still in the future. When status is `cancelled`, renews_at is the end date of Premium: show "Premium ends on ...", not "renews on ...".
+
         Allowed roles: parent, student.
 
         Students in pending_parent_link status (limited link_only token) receive 403 PARENT_LINK_REQUIRED.
@@ -6154,9 +6190,12 @@ paths:
     post:
       tags:
         - Subscriptions & Privacy
-      summary: Cancel an active subscription
+      summary: Cancel a subscription
       operationId: postSubscriptionsBySubscriptionIdCancel
-      description: 'Allowed roles: parent.'
+      description: |-
+        Sets status = cancelled and stops the automatic card charge. Premium stays open until renews_at because that period is already paid; after that it closes. From now on renews_at means the END date of Premium ("Premium ends on ..."). Before that date the parent can reactivate it with POST /subscriptions.
+
+        Allowed roles: parent.
       x-roles:
         - parent
       parameters:
@@ -6229,9 +6268,14 @@ paths:
     post:
       tags:
         - Subscriptions & Privacy
-      summary: Renew a subscription
+      summary: Pay for the next period (returns a new payment page)
       operationId: postSubscriptionsBySubscriptionIdRenew
-      description: 'Allowed roles: parent.'
+      description: |-
+        Never renews by itself. It returns a NEW checkout_url and renews_at is extended only when the provider's signed webhook confirms the payment. Cards are charged automatically by the provider each period (each charge sends a new webhook); wallet and Fawry have no automatic charge, so the parent gets a reminder before the date and pays again through this endpoint.
+
+        Only an `active` subscription can be renewed. A `cancelled` one still inside its paid period is reactivated with POST /subscriptions; an `expired` one is replaced by a new subscription with POST /subscriptions.
+
+        Allowed roles: parent.
       x-roles:
         - parent
       parameters:
@@ -6256,7 +6300,7 @@ paths:
                     type: boolean
                     const: true
                   data:
-                    $ref: '#/components/schemas/Subscription'
+                    $ref: '#/components/schemas/SubscriptionCheckout'
                 required:
                   - success
                   - data
@@ -6300,6 +6344,88 @@ paths:
                 success: false
                 message: Resource not found
                 code: NOT_FOUND
+        '409':
+          description: Subscription is not active
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Subscription is not active
+                code: VALIDATION_ERROR
+        '502':
+          description: PAYMENT_PROVIDER_UNAVAILABLE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: PAYMENT_PROVIDER_UNAVAILABLE
+                code: PAYMENT_PROVIDER_UNAVAILABLE
+  /payments/webhook:
+    post:
+      tags:
+        - Payments
+      summary: Payment provider webhook (called by Paymob only)
+      operationId: postPaymentsWebhook
+      description: 'Called directly by the payment provider, never by the app. The server verifies the HMAC signature, finds the subscription from the provider order reference it stored itself (provider_ref), checks that the amount and currency in the event match the price of the plan, then records the event in payment_event with provider_event_id UNIQUE, so the same message delivered twice counts once (the duplicate still answers 200). Success: status = active and renews_at = now + 1 month / 1 year (extended from the current renews_at when renewing). Failure: the subscription stays `pending` and later becomes `expired`. This endpoint is not usable with a user token.'
+      parameters:
+        - name: hmac
+          in: query
+          required: true
+          description: HMAC signature computed by the provider. The server recomputes it with the shared secret and compares in constant time.
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentWebhookPayload'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: object
+                    properties:
+                      received:
+                        type: boolean
+                    required:
+                      - received
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
+        '401':
+          description: INVALID_SIGNATURE (nothing is recorded)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: INVALID_SIGNATURE (nothing is recorded)
+                code: INVALID_SIGNATURE
+      security: []
   /privacy/deletion-requests:
     post:
       tags:

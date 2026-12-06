@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import yaml from 'js-yaml';
-
 type SchemaObj = Record<string, unknown>;
 
 const ref = (name: string): SchemaObj => ({ $ref: `#/components/schemas/${name}` });
@@ -74,6 +73,8 @@ const ERROR_CODES = [
   'PREREQUISITE_CYCLE',
   'LESSON_NOT_PUBLISHABLE',
   'RATE_LIMITED',
+  'INVALID_SIGNATURE',
+  'PAYMENT_PROVIDER_UNAVAILABLE',
 ];
 
 const activityProps = (payloadDescription: string): Record<string, SchemaObj> => ({
@@ -305,20 +306,32 @@ const schemas: Record<string, SchemaObj> = {
     plan: ref('SubscriptionPlan'),
     status: ref('SubscriptionStatus'),
     started_at: TS,
-    renews_at: nullable(TS),
+    renews_at: nullable({ ...TS, description: 'Set by the server only after a verified payment webhook. While status = active it is the next renewal/charge date; once status = cancelled it is the END date of the paid period (the app must show "Premium ends on ...", not "renews on ...").' }),
     cancelled_at: nullable(TS),
-    payment_provider: nullable(str({ maxLength: 50 })),
-    provider_ref: nullable(str({ maxLength: 255 })),
-  }),
+    payment_provider: nullable(str({ maxLength: 50, description: 'Set by the server, never by the app.' })),
+    provider_ref: nullable(str({ maxLength: 255, description: 'Payment provider order reference, set by the server.' })),
+  }, undefined, 'status: pending (waiting for the first payment), active, cancelled (still valid until renews_at), expired (renews_at passed without a new payment). A student has at most one subscription in active or cancelled status at a time.'),
   CreateSubscriptionRequest: obj(
     {
       student_id: INT_ID,
       plan: ref('SubscriptionPlan'),
-      payment_provider: str({ maxLength: 50 }),
-      provider_ref: str({ maxLength: 255 }),
     },
-    ['student_id', 'plan']
+    ['student_id', 'plan'],
+    'No payment data ever comes from the app. The server creates the payment with the provider and decides when the subscription becomes active.'
   ),
+  SubscriptionCheckout: obj(
+    {
+      subscription_id: INT_ID,
+      checkout_url: nullable(str({ format: 'uri', description: "The payment provider's own payment page (Paymob), not a page of ours. Card data never touches our server." })),
+      reactivated: bool({ description: 'true when a cancelled subscription that is still valid was reactivated: same row, no payment now, checkout_url is null, and the next charge happens at renews_at as usual.' }),
+    },
+    ['subscription_id', 'checkout_url', 'reactivated']
+  ),
+  PaymentWebhookPayload: {
+    type: 'object',
+    additionalProperties: true,
+    description: 'Provider-defined payload (Paymob transaction callback). Only trusted after the HMAC signature is verified.',
+  },
   DeletionRequest: obj({
     id: INT_ID,
     student_id: nullable(INT_ID),
@@ -389,8 +402,9 @@ const schemas: Record<string, SchemaObj> = {
     updated_at: TS,
   }),
   UpdateLessonProgressRequest: obj(
-    { content_completed: bool(), practical_completed: bool() },
-    []
+    { content_completed: bool() },
+    ['content_completed'],
+    'Only the reading of the lesson content is reported by the app. practical_completed and best_quiz_score are computed by the server from graded attempts.'
   ),
   ActivityHint: obj({
     id: INT_ID,
@@ -398,12 +412,12 @@ const schemas: Record<string, SchemaObj> = {
     hint_order: int({ minimum: 1, maximum: 3 }),
     ...bilingReq('hint_text'),
   }),
-
+  // Student-facing: the answer key is removed from payload_json by the backend.
   StudentActivity: obj(
     activityProps('Question text, options and media only. The answer key is NEVER included.'),
     ['id', 'lesson_id', 'skill_id', 'type', 'question_set', 'simulation_template', 'variant_number', 'difficulty', 'title_ar', 'title_en', 'is_published', 'payload_json']
   ),
-  
+  // Admin-facing: full payload including the answer key.
   Activity: obj(
     activityProps('Full payload including the answer key (admin only).'),
     ['id', 'lesson_id', 'skill_id', 'type', 'question_set', 'simulation_template', 'variant_number', 'difficulty', 'title_ar', 'title_en', 'is_published', 'payload_json']
@@ -438,20 +452,18 @@ const schemas: Record<string, SchemaObj> = {
     new_mastery: nullable(num({ minimum: 0, maximum: 1 })),
     student_answer: nullable(ANY_OBJ),
     created_at: TS,
-  }),
+  }, undefined, 'Every number here (is_correct, mistakes_count, time_spent_sec, hints_used_count, step_accuracy, independence_score, new_mastery) is computed by the server. created_at is the server clock at the start of the attempt.'),
   StartAttemptRequest: obj({ activity_id: INT_ID }),
   SubmitAttemptRequest: obj(
     {
-      student_answer: ANY_OBJ,
-      mistakes_count: int({ minimum: 0 }),
-      time_spent_sec: int({ minimum: 0 }),
-      step_accuracy: num({ minimum: 0, maximum: 1 }),
+      student_answer: {
+        ...ANY_OBJ,
+        description:
+          'The raw answer only. For simulations / practical tasks send the log of the steps the student performed; the server re-evaluates it and computes the accuracy.',
+      },
     },
-    ['student_answer']
-  ),
-  RequestHintRequest: obj(
-    { hint_order: int({ minimum: 1, maximum: 3, description: 'Defaults to the next unopened hint' }) },
-    []
+    ['student_answer'],
+    'The app sends the answer and nothing else. mistakes_count, step_accuracy, time_spent_sec and hints are computed by the server; any extra field is rejected with 400.'
   ),
   SkillMastery: obj({
     id: INT_ID,
@@ -479,7 +491,7 @@ const schemas: Record<string, SchemaObj> = {
     detected_at: TS,
     resolved_at: nullable(TS),
   }),
-  ChallengeAttemptRequest: obj({ form: str({ maxLength: 20 }), answers_json: ANY_OBJ }, ['answers_json']),
+  ChallengeAttemptRequest: obj({ answers_json: ANY_OBJ }, ['answers_json'], 'Answers only. The server grades them and computes score and passed.'),
   ChallengeAttempt: obj({
     id: INT_ID,
     student_id: INT_ID,
@@ -513,8 +525,9 @@ const schemas: Record<string, SchemaObj> = {
     responded_at: nullable(TS),
   }),
   RespondRecommendationRequest: obj(
-    { outcome_status: enumType('accepted', 'declined', 'completed'), unseen: bool() },
-    ['outcome_status']
+    { outcome_status: enumType('accepted', 'declined'), unseen: bool() },
+    ['outcome_status'],
+    'The student can only accept or decline. `completed` and mastery_gain are set by the server when the recommended activity is finished.'
   ),
   Achievement: obj({
     id: INT_ID,
@@ -664,6 +677,7 @@ const ERROR_TEXT: Record<string, string> = {
   '410': 'Code or request expired',
   '422': 'Business rule violated',
   '429': 'Too many attempts',
+  '502': 'Payment provider unavailable (PAYMENT_PROVIDER_UNAVAILABLE)',
 };
 
 interface AddOptions {
@@ -689,7 +703,9 @@ const DEFAULT_ERROR_CODE: Record<string, string> = {
   '410': 'CODE_EXPIRED',
   '422': 'VALIDATION_ERROR',
   '429': 'RATE_LIMITED',
+  '502': 'PAYMENT_PROVIDER_UNAVAILABLE',
 };
+// Picks the specific error code named in the description, else the default for that status.
 const errorCodeFor = (status: string, text: string): string =>
   ERROR_CODES.find((code) => text.includes(code)) ?? DEFAULT_ERROR_CODE[status] ?? 'VALIDATION_ERROR';
 
@@ -985,7 +1001,7 @@ add('/diagnostics/sessions/{sessionId}/complete', 'post', 'Assessments', 'Comple
   roles: S,
   params: [pathParam('sessionId')],
   resp: ok(ref('DiagnosticSession')),
-  description: 'Fills result_json, sets diagnostic_completed, and triggers initial mastery and recommendations.',
+  description: 'The server scores the saved answers, fills result_json, sets diagnostic_completed, and triggers initial mastery and recommendations.',
   errors: { '409': 'Session is not in progress' },
 });
 
@@ -1008,16 +1024,15 @@ add('/attempts', 'post', 'Activities', 'Start an attempt on an activity', {
   success: '201',
   body: ref('StartAttemptRequest'),
   resp: ok(ref('Attempt')),
-  description: 'Creates the attempt (is_correct = null) so hints can be opened before submitting.',
+  description: 'Creates the attempt (is_correct = null) so hints can be opened before submitting. The server records the start time itself (created_at); the app never sends time.',
   errors: { '403': 'PREMIUM_REQUIRED', '409': 'PREREQUISITES_NOT_MET' },
 });
 add('/attempts/{attemptId}/hints', 'post', 'Activities', 'Open the next graduated hint', {
   roles: S,
   success: '201',
   params: [pathParam('attemptId', BIG_ID)],
-  body: ref('RequestHintRequest'),
   resp: ok(ref('ActivityHint')),
-  description: 'Not allowed for quiz, diagnostic or challenge questions. At most 3 hints per activity.',
+  description: 'No request body: the server decides which hint is next and counts the hints itself (hints_used_count). Not allowed for quiz, diagnostic or challenge questions. At most 3 hints per activity.',
   errors: { '403': 'HINTS_NOT_ALLOWED', '409': 'NO_MORE_HINTS or ATTEMPT_ALREADY_SUBMITTED' },
 });
 add('/attempts/{attemptId}/submit', 'post', 'Activities', 'Submit the answer of an attempt', {
@@ -1026,8 +1041,8 @@ add('/attempts/{attemptId}/submit', 'post', 'Activities', 'Submit the answer of 
   body: ref('SubmitAttemptRequest'),
   resp: ok(ref('AttemptResult')),
   description:
-    'Scores the attempt and returns the updated mastery, detected misconceptions, achievements awarded, and the next recommendation.',
-  errors: { '409': 'ATTEMPT_ALREADY_SUBMITTED' },
+    'The app sends only the answer. The server grades it against the answer key it holds, computes mistakes_count, step_accuracy and time_spent_sec (submit time minus the created_at it recorded at start, capped at a sensible maximum so an attempt left open overnight does not distort mastery) and hints_used_count (from the hints it served), then updates mastery. The attempt is closed atomically (UPDATE ... WHERE id = :id AND is_correct IS NULL), so two parallel submits cannot both count. Returns the updated mastery, detected misconceptions, achievements awarded, and the next recommendation.',
+  errors: { '403': 'The attempt belongs to another student', '409': 'ATTEMPT_ALREADY_SUBMITTED' },
 });
 
 // ===== Challenge =====
@@ -1042,7 +1057,8 @@ add('/skills/{skillId}/challenge', 'post', 'Assessments', 'Submit a challenge (t
   params: [pathParam('skillId')],
   body: ref('ChallengeAttemptRequest'),
   resp: ok(ref('ChallengeAttempt')),
-  description: 'A passed challenge unlocks the skill (status unlocked_by_challenge).',
+  description: 'The server grades the answers and computes score and passed. A passed challenge unlocks the skill (status unlocked_by_challenge). A cooldown between failed attempts limits guessing against the answer key.',
+  errors: { '429': 'RATE_LIMITED (cooldown after a failed challenge attempt)' },
 });
 
 // ===== Recommendations =====
@@ -1050,7 +1066,7 @@ add('/student/recommendations', 'get', 'Recommendations', 'Get adaptive recommen
   roles: S,
   resp: ok(arr(ref('Recommendation'))),
 });
-add('/student/recommendations/{recommendationId}/respond', 'post', 'Recommendations', 'Accept, decline, or complete a recommendation', {
+add('/student/recommendations/{recommendationId}/respond', 'post', 'Recommendations', 'Accept or decline a recommendation', {
   roles: S,
   params: [pathParam('recommendationId')],
   body: ref('RespondRecommendationRequest'),
@@ -1092,7 +1108,7 @@ add('/curriculum/lessons/{lessonId}/progress', 'patch', 'Curriculum', 'Update co
   params: [pathParam('lessonId')],
   body: ref('UpdateLessonProgressRequest'),
   resp: ok(ref('LessonProgress')),
-  description: 'is_completed is computed by the server (content + practical + quiz >= 70).',
+  description: 'Only content_completed comes from the app. Practical completion and quiz score are computed by the server from graded attempts, and is_completed is computed by the server (content + practical + quiz >= 70).',
 });
 
 // ===== Parent =====
@@ -1153,27 +1169,53 @@ add('/subscriptions', 'get', 'Subscriptions & Privacy', 'List subscriptions', {
   resp: ok(arr(ref('Subscription'))),
   description: 'Parent: subscriptions of linked students. Student: own subscriptions.',
 });
-add('/subscriptions', 'post', 'Subscriptions & Privacy', 'Subscribe a linked student (monthly or annual)', {
+add('/subscriptions', 'post', 'Subscriptions & Privacy', 'Start (or reactivate) a subscription for a linked student', {
   roles: P,
   success: '201',
   body: ref('CreateSubscriptionRequest'),
-  resp: ok(ref('Subscription')),
-  errors: { '403': 'NOT_LINKED', '409': 'SUBSCRIPTION_ALREADY_ACTIVE' },
+  resp: ok(ref('SubscriptionCheckout')),
+  description:
+    "Step 1 of the payment flow. The app sends only { student_id, plan } and no payment data. The server checks that the parent is linked to the student.\n\nNew subscription: the student has no active or cancelled subscription. The server creates a `pending` subscription, asks the payment provider (Paymob) for a payment page for the right amount, and returns { subscription_id, checkout_url, reactivated: false }. The app opens checkout_url (the provider's page, not ours). The subscription becomes `active` only when the provider's signed webhook arrives (POST /payments/webhook); coming back to the app is never proof of payment.\n\nReactivation: the student still has a `cancelled` subscription whose renews_at is in the future. The same row goes back to `active` and automatic charging resumes; no new row and no payment now (checkout_url = null, reactivated = true). The next payment happens at renews_at as usual. This prevents paying twice for the same period (a unique index allows only one active or cancelled subscription per student).",
+  errors: { '403': 'NOT_LINKED', '409': 'SUBSCRIPTION_ALREADY_ACTIVE (the student already has an active subscription)', '502': 'PAYMENT_PROVIDER_UNAVAILABLE' },
 });
 add('/subscriptions/{subscriptionId}', 'get', 'Subscriptions & Privacy', 'Get a subscription', {
   roles: ['parent', 'student'],
   params: [pathParam('subscriptionId')],
   resp: ok(ref('Subscription')),
+  description:
+    'The app shows the status stored in the database here (for example on the "payment done" screen). Premium content is open while the subscription is `active`, or `cancelled` with renews_at still in the future. When status is `cancelled`, renews_at is the end date of Premium: show "Premium ends on ...", not "renews on ...".',
 });
-add('/subscriptions/{subscriptionId}/cancel', 'post', 'Subscriptions & Privacy', 'Cancel an active subscription', {
+add('/subscriptions/{subscriptionId}/cancel', 'post', 'Subscriptions & Privacy', 'Cancel a subscription', {
   roles: P,
   params: [pathParam('subscriptionId')],
   resp: ok(ref('Subscription')),
+  description:
+    'Sets status = cancelled and stops the automatic card charge. Premium stays open until renews_at because that period is already paid; after that it closes. From now on renews_at means the END date of Premium ("Premium ends on ..."). Before that date the parent can reactivate it with POST /subscriptions.',
 });
-add('/subscriptions/{subscriptionId}/renew', 'post', 'Subscriptions & Privacy', 'Renew a subscription', {
+add('/subscriptions/{subscriptionId}/renew', 'post', 'Subscriptions & Privacy', 'Pay for the next period (returns a new payment page)', {
   roles: P,
   params: [pathParam('subscriptionId')],
-  resp: ok(ref('Subscription')),
+  resp: ok(ref('SubscriptionCheckout')),
+  description:
+    "Never renews by itself. It returns a NEW checkout_url and renews_at is extended only when the provider's signed webhook confirms the payment. Cards are charged automatically by the provider each period (each charge sends a new webhook); wallet and Fawry have no automatic charge, so the parent gets a reminder before the date and pays again through this endpoint.\n\nOnly an `active` subscription can be renewed. A `cancelled` one still inside its paid period is reactivated with POST /subscriptions; an `expired` one is replaced by a new subscription with POST /subscriptions.",
+  errors: { '409': 'Subscription is not active', '502': 'PAYMENT_PROVIDER_UNAVAILABLE' },
+});
+add('/payments/webhook', 'post', 'Payments', 'Payment provider webhook (called by Paymob only)', {
+  isPublic: true,
+  params: [
+    {
+      name: 'hmac',
+      in: 'query',
+      required: true,
+      description: 'HMAC signature computed by the provider. The server recomputes it with the shared secret and compares in constant time.',
+      schema: str(),
+    },
+  ],
+  body: ref('PaymentWebhookPayload'),
+  resp: ok(obj({ received: bool() })),
+  description:
+    'Called directly by the payment provider, never by the app. The server verifies the HMAC signature, finds the subscription from the provider order reference it stored itself (provider_ref), checks that the amount and currency in the event match the price of the plan, then records the event in payment_event with provider_event_id UNIQUE, so the same message delivered twice counts once (the duplicate still answers 200). Success: status = active and renews_at = now + 1 month / 1 year (extended from the current renews_at when renewing). Failure: the subscription stays `pending` and later becomes `expired`. This endpoint is not usable with a user token.',
+  errors: { '401': 'INVALID_SIGNATURE (nothing is recorded)' },
 });
 add('/privacy/deletion-requests', 'post', 'Subscriptions & Privacy', 'Request deletion of a child\'s account and learning data', {
   roles: P,
@@ -1316,7 +1358,7 @@ const spec = {
     title: 'Nexora Adaptive Learning Platform API',
     version: '1.0.0',
     description:
-      'REST API of the Nexora learning platform (students aged 10-18, parents, admins). Aligned with the agreed ERD, class diagram and PostgreSQL schema.\n\nConventions: every success response is `{ success: true, data, meta? }`; every error is `{ success: false, message, code, details? }`. Timestamps are ISO-8601 UTC. Lists support `page` and `limit`.\n\nStudent registration: username + birth_date + parent_email. The link code is emailed to the parent, who approves it; the student then enters the code and confirms. Unlinked student accounts are deleted after one week. A student can have at most 2 linked parents. Link codes are valid 48 hours.\n\nAuthentication: access token = stateless JWT (15 min); refresh token = opaque random token (7 days) stored hashed in the refresh_token table and rotated on every refresh. Students in pending_parent_link get a limited token (scope = link_only); other endpoints answer 403 PARENT_LINK_REQUIRED.',
+      'REST API of the Nexora learning platform (students aged 10-18, parents, admins). Aligned with the agreed ERD, class diagram and PostgreSQL schema.\n\nConventions: every success response is `{ success: true, data, meta? }`; every error is `{ success: false, message, code, details? }`. Timestamps are ISO-8601 UTC. Lists support `page` and `limit`.\n\nStudent registration: username + birth_date + parent_email. The link code is emailed to the parent, who approves it; the student then enters the code and confirms. Unlinked student accounts are deleted after one week. A student can have at most 2 linked parents. Link codes are valid 48 hours.\n\nAuthentication: access token = stateless JWT (15 min); refresh token = opaque random token (7 days) stored hashed in the refresh_token table and rotated on every refresh. Students in pending_parent_link get a limited token (scope = link_only); other endpoints answer 403 PARENT_LINK_REQUIRED.\n\nTrust boundary (security rule): the server never trusts the app for anything that affects mastery, XP, badges or money. The app sends raw answers only; the server grades them, measures time and hints itself and updates mastery. Payments are confirmed only by the payment provider\'s signed webhook (HMAC), never by the app.',
   },
   servers: [{ url: 'http://localhost:3000/api/v1', description: 'Local Development' }],
   security: [{ bearerAuth: [] }],
@@ -1333,6 +1375,7 @@ const spec = {
     { name: 'Curriculum', description: 'Domains, competencies, skills and lessons' },
     { name: 'Parent', description: 'Parent profile and linked-student views' },
     { name: 'Subscriptions & Privacy', description: 'Subscriptions and deletion requests' },
+    { name: 'Payments', description: 'Payment provider webhook' },
     { name: 'Admin', description: 'Content, user and audit management' },
   ],
   components: {
