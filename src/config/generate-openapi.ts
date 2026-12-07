@@ -222,6 +222,10 @@ const schemas: Record<string, SchemaObj> = {
       description: "Students: the code is sent to the linked parent's email; if no parent is linked yet (pending_parent_link), to the parent_email of the open link code. Parents/admins: to their own email.",
     }),
   }),
+  PasswordResetVerifyRequest: obj({
+    username: str(),
+    code: str({ description: 'The code received by email' }),
+  }),
   PasswordResetConfirm: obj({
     username: str(),
     code: str(),
@@ -867,14 +871,23 @@ add('/auth/password-reset/request', 'post', 'Auth', 'Request a password reset co
   success: '202',
   body: ref('PasswordResetRequest'),
   description:
-    'Always returns 202, whether or not the username exists. Students: the code goes to the linked parent email, or to the parent_email of the open link code while the student is still pending_parent_link. Parents/admins: to their own email.',
+    'Step 1 of 3 of the forgot-password screens (request, verify, confirm). Always returns 202, whether or not the username exists. Students: the code goes to the linked parent email, or to the parent_email of the open link code while the student is still pending_parent_link. Parents/admins: to their own email.',
   errors: { '429': 'RATE_LIMITED' },
+});
+add('/auth/password-reset/verify', 'post', 'Auth', 'Check the reset code before asking for a new password', {
+  isPublic: true,
+  body: ref('PasswordResetVerifyRequest'),
+  resp: ok(obj({ valid: bool() })),
+  description:
+    'Step 2 of 3 of the forgot-password screens (request, verify, confirm). It checks the code only, so a wrong code is reported on the verify screen and not after the new password was typed. It does not consume the code: the code stays valid until it expires or is used by confirm, and confirm checks it again, so a password can never be set without a valid code. Every wrong code counts toward the same 5-attempt limit as confirm. A wrong code and an unknown username give the same answer (CODE_INVALID), so the endpoint cannot be used to find out which usernames exist.',
+  errors: { '400': 'CODE_INVALID (wrong code or unknown username)', '410': 'CODE_EXPIRED', '429': 'CODE_ATTEMPTS_EXCEEDED' },
 });
 add('/auth/password-reset/confirm', 'post', 'Auth', 'Confirm the reset code and set a new password', {
   isPublic: true,
   body: ref('PasswordResetConfirm'),
-  description: 'On success all refresh tokens of the user are revoked, so every device is logged out.',
-  errors: { '410': 'CODE_EXPIRED', '429': 'CODE_ATTEMPTS_EXCEEDED' },
+  description:
+    'Step 3 of 3. Checks the code again, consumes it, and sets the new password. On success all refresh tokens of the user are revoked, so every device is logged out.',
+  errors: { '400': 'CODE_INVALID (wrong code or unknown username), or a password that does not meet the rules', '410': 'CODE_EXPIRED', '429': 'CODE_ATTEMPTS_EXCEEDED' },
 });
 add('/auth/me', 'get', 'Auth', 'Get the current user', { resp: ok(ref('User')), pendingOk: true });
 add('/auth/me/language', 'patch', 'Auth', 'Switch preferred language (ar/en)', {

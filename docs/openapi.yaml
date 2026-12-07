@@ -457,6 +457,17 @@ components:
           description: 'Students: the code is sent to the linked parent''s email; if no parent is linked yet (pending_parent_link), to the parent_email of the open link code. Parents/admins: to their own email.'
       required:
         - username
+    PasswordResetVerifyRequest:
+      type: object
+      properties:
+        username:
+          type: string
+        code:
+          type: string
+          description: The code received by email
+      required:
+        - username
+        - code
     PasswordResetConfirm:
       type: object
       properties:
@@ -2535,7 +2546,7 @@ paths:
         - Auth
       summary: Request a password reset code
       operationId: postAuthPasswordResetRequest
-      description: 'Always returns 202, whether or not the username exists. Students: the code goes to the linked parent email, or to the parent_email of the open link code while the student is still pending_parent_link. Parents/admins: to their own email.'
+      description: 'Step 1 of 3 of the forgot-password screens (request, verify, confirm). Always returns 202, whether or not the username exists. Students: the code goes to the linked parent email, or to the parent_email of the open link code while the student is still pending_parent_link. Parents/admins: to their own email.'
       requestBody:
         required: true
         content:
@@ -2566,13 +2577,78 @@ paths:
                 message: RATE_LIMITED
                 code: RATE_LIMITED
       security: []
+  /auth/password-reset/verify:
+    post:
+      tags:
+        - Auth
+      summary: Check the reset code before asking for a new password
+      operationId: postAuthPasswordResetVerify
+      description: 'Step 2 of 3 of the forgot-password screens (request, verify, confirm). It checks the code only, so a wrong code is reported on the verify screen and not after the new password was typed. It does not consume the code: the code stays valid until it expires or is used by confirm, and confirm checks it again, so a password can never be set without a valid code. Every wrong code counts toward the same 5-attempt limit as confirm. A wrong code and an unknown username give the same answer (CODE_INVALID), so the endpoint cannot be used to find out which usernames exist.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetVerifyRequest'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: object
+                    properties:
+                      valid:
+                        type: boolean
+                    required:
+                      - valid
+                required:
+                  - success
+                  - data
+        '400':
+          description: CODE_INVALID (wrong code or unknown username)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: CODE_INVALID (wrong code or unknown username)
+                code: CODE_INVALID
+        '410':
+          description: CODE_EXPIRED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: CODE_EXPIRED
+                code: CODE_EXPIRED
+        '429':
+          description: CODE_ATTEMPTS_EXCEEDED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: CODE_ATTEMPTS_EXCEEDED
+                code: CODE_ATTEMPTS_EXCEEDED
+      security: []
   /auth/password-reset/confirm:
     post:
       tags:
         - Auth
       summary: Confirm the reset code and set a new password
       operationId: postAuthPasswordResetConfirm
-      description: On success all refresh tokens of the user are revoked, so every device is logged out.
+      description: Step 3 of 3. Checks the code again, consumes it, and sets the new password. On success all refresh tokens of the user are revoked, so every device is logged out.
       requestBody:
         required: true
         content:
@@ -2583,15 +2659,15 @@ paths:
         '200':
           description: Success
         '400':
-          description: Validation error (code VALIDATION_ERROR)
+          description: CODE_INVALID (wrong code or unknown username), or a password that does not meet the rules
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Validation error (code VALIDATION_ERROR)
-                code: VALIDATION_ERROR
+                message: CODE_INVALID (wrong code or unknown username), or a password that does not meet the rules
+                code: CODE_INVALID
         '410':
           description: CODE_EXPIRED
           content:
