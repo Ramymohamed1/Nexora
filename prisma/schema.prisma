@@ -1,0 +1,585 @@
+generator client {
+  provider        = "prisma-client"
+  output          = "../generated/prisma"
+  previewFeatures = ["partialIndexes"]
+   moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model achievement {
+  id                  Int                   @id @default(autoincrement())
+  code                String                @unique @db.VarChar(50)
+  title_ar            String                @db.VarChar(200)
+  title_en            String                @db.VarChar(200)
+  description_ar      String?
+  description_en      String?
+  is_repeatable       Boolean               @default(false)
+  student_achievement student_achievement[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model activities {
+  id                     Int                      @id @default(autoincrement())
+  lesson_id              Int?
+  skill_id               Int
+  type                   String
+  question_set           String
+  simulation_template    String?                  @db.VarChar(10)
+  variant_number         Int                      @default(1)
+  difficulty             String?
+  title_ar               String?                  @db.VarChar(200)
+  title_en               String?                  @db.VarChar(200)
+  is_published           Boolean                  @default(false)
+  payload_json           Json?
+  lesson                 lesson?                  @relation(fields: [lesson_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  skills                 skills                   @relation(fields: [skill_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  activity_hints         activity_hints[]
+  activity_misconception activity_misconception[]
+  attempts               attempts[]
+  recommendation         recommendation[]
+
+  @@index([lesson_id, question_set], map: "ix_act_lesson")
+  @@index([skill_id, question_set], map: "ix_act_skill")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model activity_hints {
+  id            Int             @id @default(autoincrement())
+  activity_id   Int
+  hint_order    Int
+  hint_text_ar  String
+  hint_text_en  String
+  activities    activities      @relation(fields: [activity_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  attempt_hints attempt_hints[]
+
+  @@unique([activity_id, hint_order])
+}
+
+model activity_misconception {
+  activity_id      Int
+  misconception_id Int
+  trigger_ref      String        @db.VarChar(100)
+  activities       activities    @relation(fields: [activity_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  misconception    misconception @relation(fields: [misconception_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([activity_id, misconception_id, trigger_ref])
+  @@index([misconception_id], map: "ix_actmisc_misc")
+}
+
+model attempt_hints {
+  id             BigInt         @id @default(autoincrement())
+  attempt_id     BigInt
+  hint_id        Int
+  opened_at      DateTime       @default(now()) @db.Timestamptz(6)
+  attempts       attempts       @relation(fields: [attempt_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  activity_hints activity_hints @relation(fields: [hint_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([attempt_id, hint_id])
+  @@index([hint_id], map: "ix_atthint_hint")
+}
+
+model attempt_misconception {
+  id               BigInt        @id @default(autoincrement())
+  attempt_id       BigInt
+  misconception_id Int
+  attempts         attempts      @relation(fields: [attempt_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  misconception    misconception @relation(fields: [misconception_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([attempt_id, misconception_id])
+  @@index([misconception_id], map: "ix_attmisc_misc")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model attempts {
+  id                    BigInt                  @id @default(autoincrement())
+  student_id            Int
+  activity_id           Int
+  attempt_number        Int                     @default(1)
+  is_correct            Boolean?
+  mistakes_count        Int                     @default(0)
+  time_spent_sec        Int                     @default(0)
+  used_hint             Boolean                 @default(false)
+  hints_used_count      Int                     @default(0)
+  step_accuracy         Decimal?                @db.Decimal(5, 4)
+  independence_score    Decimal?                @db.Decimal(5, 4)
+  new_mastery           Decimal?                @db.Decimal(5, 4)
+  student_answer        Json?
+  created_at            DateTime                @default(now()) @db.Timestamptz(6)
+  attempt_hints         attempt_hints[]
+  attempt_misconception attempt_misconception[]
+  activities            activities              @relation(fields: [activity_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  student_profile       student_profile         @relation(fields: [student_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([student_id, activity_id, attempt_number])
+  @@index([activity_id], map: "ix_att_activity")
+  @@index([student_id, created_at(sort: Desc)], map: "ix_att_student")
+}
+
+model audit_log {
+  id            BigInt   @id @default(autoincrement())
+  actor_user_id Int?
+  action        String   @db.VarChar(100)
+  target_type   String?  @db.VarChar(50)
+  target_id     Int?
+  details_json  Json?
+  created_at    DateTime @default(now()) @db.Timestamptz(6)
+  users         users?   @relation(fields: [actor_user_id], references: [id], onUpdate: NoAction)
+
+  @@index([actor_user_id], map: "ix_audit_actor")
+  @@index([target_type, target_id], map: "ix_audit_target")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model challenge_attempt {
+  id              Int             @id @default(autoincrement())
+  student_id      Int
+  skill_id        Int
+  form            String?         @db.VarChar(20)
+  score           Decimal?        @db.Decimal(5, 2)
+  passed          Boolean         @default(false)
+  answers_json    Json?
+  started_at      DateTime        @default(now()) @db.Timestamptz(6)
+  completed_at    DateTime?       @db.Timestamptz(6)
+  skills          skills          @relation(fields: [skill_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  student_profile student_profile @relation(fields: [student_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([skill_id], map: "ix_chal_skill")
+  @@index([student_id], map: "ix_chal_student")
+}
+
+model competencies {
+  id          Int      @id @default(autoincrement())
+  domain_id   Int
+  title_ar    String   @db.VarChar(200)
+  title_en    String   @db.VarChar(200)
+  order_index Int      @default(0)
+  domains     domains  @relation(fields: [domain_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  skills      skills[]
+
+  @@index([domain_id], map: "ix_comp_domain")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model deletion_request {
+  id              Int              @id @default(autoincrement())
+  student_id      Int?
+  requested_by    Int?
+  status          String           @default("pending")
+  requested_at    DateTime         @default(now()) @db.Timestamptz(6)
+  completed_at    DateTime?        @db.Timestamptz(6)
+  parent_profile  parent_profile?  @relation(fields: [requested_by], references: [id], onUpdate: NoAction)
+  student_profile student_profile? @relation(fields: [student_id], references: [id], onUpdate: NoAction)
+
+  @@index([requested_by], map: "ix_delreq_parent")
+  @@index([student_id], map: "ix_delreq_student")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model diagnostic_session {
+  id              Int             @id @default(autoincrement())
+  student_id      Int             @unique(map: "uq_diag_one_in_progress", where: raw("(status = 'in_progress'::text)"))
+  form            String          @db.VarChar(20)
+  status          String          @default("in_progress")
+  answers_json    Json?
+  result_json     Json?
+  started_at      DateTime        @default(now()) @db.Timestamptz(6)
+  completed_at    DateTime?       @db.Timestamptz(6)
+  student_profile student_profile @relation(fields: [student_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([student_id], map: "ix_diag_student")
+}
+
+model domains {
+  id                  Int                   @id @default(autoincrement())
+  code                String                @unique @db.VarChar(50)
+  title_ar            String                @db.VarChar(200)
+  title_en            String                @db.VarChar(200)
+  order_index         Int                   @default(0)
+  competencies        competencies[]
+  lesson              lesson[]
+  student_achievement student_achievement[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model learning_gap {
+  id               Int             @id @default(autoincrement())
+  student_id       Int
+  skill_id         Int
+  misconception_id Int?
+  gap_severity     String
+  is_resolved      Boolean         @default(false)
+  detected_at      DateTime        @default(now()) @db.Timestamptz(6)
+  resolved_at      DateTime?       @db.Timestamptz(6)
+  misconception    misconception?  @relation(fields: [misconception_id], references: [id], onUpdate: NoAction)
+  skills           skills          @relation(fields: [skill_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  student_profile  student_profile @relation(fields: [student_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([misconception_id], map: "ix_gap_misc")
+  @@index([skill_id], map: "ix_gap_skill")
+  @@index([student_id], map: "ix_gap_student_open", where: raw("(NOT is_resolved)"))
+}
+
+model lesson {
+  id              Int               @id @default(autoincrement())
+  domain_id       Int
+  unit            String            @db.VarChar(10)
+  code            String            @unique @db.VarChar(20)
+  title_ar        String            @db.VarChar(200)
+  title_en        String            @db.VarChar(200)
+  objectives_ar   String?
+  objectives_en   String?
+  content_ar      String?
+  content_en      String?
+  is_premium      Boolean           @default(false)
+  is_published    Boolean           @default(false)
+  order_index     Int               @default(0)
+  activities      activities[]
+  domains         domains           @relation(fields: [domain_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  lesson_progress lesson_progress[]
+  lesson_skill    lesson_skill[]
+  recommendation  recommendation[]
+
+  @@index([domain_id, unit, order_index], map: "ix_lesson_domain_unit")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model lesson_progress {
+  id                  Int             @id @default(autoincrement())
+  student_id          Int
+  lesson_id           Int
+  content_completed   Boolean         @default(false)
+  best_quiz_score     Decimal?        @db.Decimal(5, 2)
+  practical_completed Boolean         @default(false)
+  is_completed        Boolean         @default(false)
+  started_at          DateTime        @default(now()) @db.Timestamptz(6)
+  completed_at        DateTime?       @db.Timestamptz(6)
+  updated_at          DateTime        @default(now()) @db.Timestamptz(6)
+  lesson              lesson          @relation(fields: [lesson_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  student_profile     student_profile @relation(fields: [student_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([student_id, lesson_id])
+  @@index([lesson_id], map: "ix_lp_lesson")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model lesson_skill {
+  lesson_id      Int
+  skill_id       Int
+  role_in_lesson String  @default("primary")
+  weight         Decimal @default(1) @db.Decimal(4, 3)
+  lesson         lesson  @relation(fields: [lesson_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  skills         skills  @relation(fields: [skill_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([lesson_id, skill_id])
+  @@index([skill_id], map: "ix_lessonskill_skill")
+}
+
+model misconception {
+  id                     Int                      @id @default(autoincrement())
+  skill_id               Int
+  code                   String                   @unique @db.VarChar(50)
+  description_ar         String
+  description_en         String
+  activity_misconception activity_misconception[]
+  attempt_misconception  attempt_misconception[]
+  learning_gap           learning_gap[]
+  skills                 skills                   @relation(fields: [skill_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([skill_id], map: "ix_misc_skill")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model parent_link_code {
+  id                  Int                   @id @default(autoincrement())
+  student_id          Int
+  parent_email        String                @db.VarChar(255)
+  parent_id           Int?
+  code_hash           String                @db.VarChar(255)
+  attempts_count      Int                   @default(0)
+  expires_at          DateTime              @db.Timestamptz(6)
+  approved_at         DateTime?             @db.Timestamptz(6)
+  used_at             DateTime?             @db.Timestamptz(6)
+  replaced_at         DateTime?             @db.Timestamptz(6)
+  created_at          DateTime              @default(now()) @db.Timestamptz(6)
+  parent_profile      parent_profile?       @relation(fields: [parent_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  student_profile     student_profile       @relation(fields: [student_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  parent_student_link parent_student_link[]
+
+  @@unique([student_id, parent_email], map: "uq_plc_one_open", where: raw("((used_at IS NULL) AND (replaced_at IS NULL))"))
+  @@index([parent_id], map: "ix_plc_parent")
+  @@index([parent_email], map: "ix_plc_parent_email")
+  @@index([student_id], map: "ix_plc_student")
+}
+
+model parent_profile {
+  id                  Int                   @id @default(autoincrement())
+  user_id             Int                   @unique
+  display_name        String                @db.VarChar(100)
+  phone               String?               @db.VarChar(30)
+  deletion_request    deletion_request[]
+  parent_link_code    parent_link_code[]
+  users               users                 @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  parent_student_link parent_student_link[]
+  subscription        subscription[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model parent_student_link {
+  id               Int               @id @default(autoincrement())
+  parent_id        Int
+  student_id       Int
+  link_code_id     Int?
+  status           String            @default("pending")
+  created_at       DateTime          @default(now()) @db.Timestamptz(6)
+  expires_at       DateTime?         @db.Timestamptz(6)
+  confirmed_at     DateTime?         @db.Timestamptz(6)
+  revoked_at       DateTime?         @db.Timestamptz(6)
+  revoked_by       String?
+  parent_link_code parent_link_code? @relation(fields: [link_code_id], references: [id], onUpdate: NoAction)
+  parent_profile   parent_profile    @relation(fields: [parent_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  student_profile  student_profile   @relation(fields: [student_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([parent_id, student_id], map: "uq_psl_open", where: raw("(status = ANY (ARRAY['pending'::text, 'active'::text]))"))
+  @@index([link_code_id], map: "ix_psl_link_code")
+  @@index([parent_id], map: "ix_psl_parent")
+  @@index([student_id], map: "ix_psl_student")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model password_reset_token {
+  id             BigInt    @id @default(autoincrement())
+  user_id        Int
+  code_hash      String    @db.VarChar(255)
+  sent_to        String    @db.VarChar(255)
+  attempts_count Int       @default(0)
+  expires_at     DateTime  @db.Timestamptz(6)
+  used_at        DateTime? @db.Timestamptz(6)
+  created_at     DateTime  @default(now()) @db.Timestamptz(6)
+  users          users     @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([user_id], map: "ix_prt_user")
+}
+
+model payment_event {
+  id                BigInt       @id @default(autoincrement())
+  subscription_id   Int
+  provider          String       @db.VarChar(50)
+  provider_event_id String       @unique @db.VarChar(255)
+  event_type        String       @db.VarChar(50)
+  success           Boolean
+  amount_cents      Int?
+  currency          String?      @db.VarChar(3)
+  payload           Json?
+  created_at        DateTime     @default(now()) @db.Timestamptz(6)
+  subscription      subscription @relation(fields: [subscription_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([subscription_id], map: "ix_pe_subscription")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model recommendation {
+  id              Int             @id @default(autoincrement())
+  student_id      Int
+  skill_id        Int?
+  lesson_id       Int?
+  activity_id     Int?
+  type            String
+  tier            Int?            @db.SmallInt
+  target_json     Json?
+  explanation_ar  String?
+  explanation_en  String?
+  reason_code     String?         @db.VarChar(40)
+  rules_version   String?         @db.VarChar(30)
+  score           Decimal?        @db.Decimal(6, 4)
+  details_json    Json?
+  unseen          Boolean         @default(true)
+  difficulty_fit  Decimal?        @db.Decimal(5, 4)
+  outcome_status  String          @default("pending")
+  mastery_gain    Decimal?        @db.Decimal(5, 4)
+  created_at      DateTime        @default(now()) @db.Timestamptz(6)
+  responded_at    DateTime?       @db.Timestamptz(6)
+  activities      activities?     @relation(fields: [activity_id], references: [id], onUpdate: NoAction)
+  lesson          lesson?         @relation(fields: [lesson_id], references: [id], onUpdate: NoAction)
+  skills          skills?         @relation(fields: [skill_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  student_profile student_profile @relation(fields: [student_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([activity_id], map: "ix_rec_activity")
+  @@index([lesson_id], map: "ix_rec_lesson")
+  @@index([skill_id], map: "ix_rec_skill")
+  @@index([student_id, created_at(sort: Desc)], map: "ix_rec_student")
+}
+
+model refresh_token {
+  id                  BigInt          @id @default(autoincrement())
+  user_id             Int
+  token_hash          String          @unique @db.VarChar(64)
+  family_id           String          @db.Uuid
+  expires_at          DateTime        @db.Timestamptz(6)
+  revoked_at          DateTime?       @db.Timestamptz(6)
+  replaced_by         BigInt?
+  created_at          DateTime        @default(now()) @db.Timestamptz(6)
+  refresh_token       refresh_token?  @relation("refresh_tokenTorefresh_token", fields: [replaced_by], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  other_refresh_token refresh_token[] @relation("refresh_tokenTorefresh_token")
+  users               users           @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([user_id], map: "ix_rt_user_active", where: raw("(revoked_at IS NULL)"))
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model skill_mastery {
+  id                            Int             @id @default(autoincrement())
+  student_id                    Int
+  skill_id                      Int
+  status                        String          @default("locked")
+  mastery_score                 Decimal?        @db.Decimal(5, 4)
+  comprehension_score           Decimal?        @db.Decimal(5, 4)
+  confidence_level              String?
+  observations_count            Int             @default(0)
+  attempt_count                 Int             @default(0)
+  correct_count                 Int             @default(0)
+  independent_practical_success Boolean         @default(false)
+  next_action                   String?
+  mastery_band                  String          @default("not_enough_evidence")
+  updated_at                    DateTime        @default(now()) @db.Timestamptz(6)
+  skills                        skills          @relation(fields: [skill_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  student_profile               student_profile @relation(fields: [student_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([student_id, skill_id])
+  @@index([skill_id], map: "ix_sm_skill")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model skill_prerequisite {
+  skill_id                                                Int
+  prerequisite_skill_id                                   Int
+  requirement_type                                        String @default("required")
+  skills_skill_prerequisite_prerequisite_skill_idToskills skills @relation("skill_prerequisite_prerequisite_skill_idToskills", fields: [prerequisite_skill_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  skills_skill_prerequisite_skill_idToskills              skills @relation("skill_prerequisite_skill_idToskills", fields: [skill_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([skill_id, prerequisite_skill_id])
+  @@index([prerequisite_skill_id], map: "ix_skillpre_prereq")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model skills {
+  id                                                                  Int                   @id @default(autoincrement())
+  competency_id                                                       Int
+  code                                                                String                @unique @db.VarChar(20)
+  title_ar                                                            String                @db.VarChar(200)
+  title_en                                                            String                @db.VarChar(200)
+  description_ar                                                      String?
+  description_en                                                      String?
+  age_band                                                            String?               @db.VarChar(10)
+  difficulty_level                                                    String?
+  bkt_p_init                                                          Decimal?              @db.Decimal(5, 4)
+  bkt_p_learn                                                         Decimal?              @db.Decimal(5, 4)
+  bkt_p_guess                                                         Decimal?              @db.Decimal(5, 4)
+  bkt_p_slip                                                          Decimal?              @db.Decimal(5, 4)
+  is_mvp                                                              Boolean               @default(false)
+  is_published                                                        Boolean               @default(false)
+  activities                                                          activities[]
+  challenge_attempt                                                   challenge_attempt[]
+  learning_gap                                                        learning_gap[]
+  lesson_skill                                                        lesson_skill[]
+  misconception                                                       misconception[]
+  recommendation                                                      recommendation[]
+  skill_mastery                                                       skill_mastery[]
+  skill_prerequisite_skill_prerequisite_prerequisite_skill_idToskills skill_prerequisite[]  @relation("skill_prerequisite_prerequisite_skill_idToskills")
+  skill_prerequisite_skill_prerequisite_skill_idToskills              skill_prerequisite[]  @relation("skill_prerequisite_skill_idToskills")
+  competencies                                                        competencies          @relation(fields: [competency_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  student_achievement                                                 student_achievement[]
+
+  @@index([competency_id], map: "ix_skill_comp")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains an expression index which requires additional setup for migrations. Visit https://pris.ly/d/expression-indexes for more info.
+model student_achievement {
+  id              Int             @id @default(autoincrement())
+  student_id      Int
+  achievement_id  Int
+  skill_id        Int?
+  domain_id       Int?
+  repeat_no       Int             @default(1)
+  awarded_at      DateTime        @default(now()) @db.Timestamptz(6)
+  achievement     achievement     @relation(fields: [achievement_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  domains         domains?        @relation(fields: [domain_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  skills          skills?         @relation(fields: [skill_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  student_profile student_profile @relation(fields: [student_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([achievement_id], map: "ix_sach_achievement")
+  @@index([domain_id], map: "ix_sach_domain")
+  @@index([skill_id], map: "ix_sach_skill")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model student_profile {
+  id                   Int                   @id @default(autoincrement())
+  user_id              Int                   @unique
+  display_name         String                @db.VarChar(100)
+  birth_date           DateTime              @db.Date
+  grade_band           String?               @db.VarChar(10)
+  learning_mode        String                @default("personalized")
+  diagnostic_completed Boolean               @default(false)
+  onboarding_completed Boolean               @default(false)
+  xp_points            Int                   @default(0)
+  streak_days          Int                   @default(0)
+  daily_goal_minutes   Int                   @default(15)
+  attempts             attempts[]
+  challenge_attempt    challenge_attempt[]
+  deletion_request     deletion_request[]
+  diagnostic_session   diagnostic_session?
+  learning_gap         learning_gap[]
+  lesson_progress      lesson_progress[]
+  parent_link_code     parent_link_code[]
+  parent_student_link  parent_student_link[]
+  recommendation       recommendation[]
+  skill_mastery        skill_mastery[]
+  student_achievement  student_achievement[]
+  users                users                 @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  subscription         subscription?
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model subscription {
+  id               Int             @id @default(autoincrement())
+  student_id       Int             @unique(map: "uq_sub_one_active", where: raw("(status = ANY (ARRAY['active'::text, 'cancelled'::text]))"))
+  parent_id        Int?
+  plan             String
+  status           String
+  started_at       DateTime        @default(now()) @db.Timestamptz(6)
+  renews_at        DateTime?       @db.Timestamptz(6)
+  cancelled_at     DateTime?       @db.Timestamptz(6)
+  payment_provider String?         @db.VarChar(50)
+  provider_ref     String?         @db.VarChar(255)
+  payment_event    payment_event[]
+  parent_profile   parent_profile? @relation(fields: [parent_id], references: [id], onUpdate: NoAction)
+  student_profile  student_profile @relation(fields: [student_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([parent_id], map: "ix_sub_parent")
+  @@index([student_id], map: "ix_sub_student")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains an expression index which requires additional setup for migrations. Visit https://pris.ly/d/expression-indexes for more info.
+model users {
+  id                   Int                    @id @default(autoincrement())
+  username             String                 @unique @db.VarChar(50)
+  email                String?                @unique @db.VarChar(255)
+  password_hash        String                 @db.VarChar(255)
+  role                 String
+  account_status       String                 @default("active")
+  preferred_language   String                 @default("ar") @db.VarChar(10)
+  activation_deadline  DateTime?              @db.Timestamptz(6)
+  created_at           DateTime               @default(now()) @db.Timestamptz(6)
+  audit_log            audit_log[]
+  parent_profile       parent_profile?
+  password_reset_token password_reset_token[]
+  refresh_token        refresh_token[]
+  student_profile      student_profile?
+
+  @@index([activation_deadline], map: "ix_users_pending", where: raw("(account_status = 'pending_parent_link'::text)"))
+}
