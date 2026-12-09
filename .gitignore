@@ -147,3 +147,11 @@ vite.config.ts.timestamp-*
 
 # Turbo Repo
 .turbo
+
+/generated/prisma
+
+generated/
+.agents/skills/
+.claude/skills/
+.windsurf/skills/
+skills-lock.json

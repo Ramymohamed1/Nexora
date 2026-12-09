@@ -3,14 +3,16 @@
   "version": "1.0.0",
   "description": "An adaptive practical computer-skills learning platform for learners aged 10–18, using behavioral evidence and skill graphs to personalize the learning journey",
   "main": "index.js",
- 
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "start": "tsx src/server.ts",
-    "openapi": "tsx src/config/generate-openapi.ts"
+    "openapi": "tsx src/config/generate-openapi.ts",
+        "db:generate": "prisma generate",
+    "db:deploy": "prisma migrate deploy",
+    "db:seed": "tsx prisma/seed.ts",
+    "db:check": "tsx scripts/db-check.ts"
 
   },
-  
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Ramymohamed1/Nexora.git"
@@ -24,6 +26,8 @@
   },
   "homepage": "https://github.com/Ramymohamed1/Nexora#readme",
   "dependencies": {
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1",
     "bcrypt": "^6.0.0",
     "cors": "^2.8.6",
     "dotenv": "^18.0.8",
@@ -32,6 +36,7 @@
     "js-yaml": "^5.5.0",
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.11.3",
+    "pg": "^8.23.1",
     "swagger": "^0.7.5",
     "swagger-ui-express": "^5.0.1",
     "zod": "^4.6.7"
@@ -43,7 +48,9 @@
     "@types/js-yaml": "^4.0.9",
     "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^26.6.5",
+    "@types/pg": "^8.23.1",
     "@types/swagger-ui-express": "^4.1.8",
+    "prisma": "^7.10.1",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   }
