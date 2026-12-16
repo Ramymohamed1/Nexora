@@ -7,11 +7,12 @@
     "dev": "tsx watch src/server.ts",
     "start": "tsx src/server.ts",
     "openapi": "tsx src/config/generate-openapi.ts",
-    "db:generate": "prisma generate",
+        "db:generate": "prisma generate",
     "db:deploy": "prisma migrate deploy",
     "db:seed": "tsx prisma/seed.ts",
     "db:seed:demo": "tsx prisma/seed-demo.ts",
     "db:check": "tsx scripts/db-check.ts",
+    "test": "tsx --test tests/*.test.ts",
     "media:link": "tsx scripts/link-media.ts",
     "dev:tokens": "tsx scripts/dev-tokens.ts"
   },
