@@ -56,22 +56,28 @@ adminCurriculumRouter.delete("/domains/:domainId", validate(domainParams), async
   const { domainId } = getValid(req, domainParams).params;
   const domain = await prisma.domains.findUnique({ where: { id: domainId }, select: { id: true, code: true } });
   if (!domain) throw createAppError("NOT_FOUND", "Domain not found");
-  const [competencies, skills, lessons] = await Promise.all([
-    prisma.competencies.count({ where: { domain_id: domainId } }),
-    prisma.skills.count({ where: { competencies: { domain_id: domainId } } }),
-    prisma.lesson.count({ where: { domain_id: domainId } }),
-  ]);
-  if (competencies + skills + lessons > 0) {
-    throw createAppError("VALIDATION_ERROR", "Domain is in use", {
-      status: 409,
-      details: [
-        ...(competencies ? [{ field: "competencies", message: `${competencies} competencies are in this domain` }] : []),
-        ...(skills ? [{ field: "skills", message: `${skills} skills belong to its competencies` }] : []),
-        ...(lessons ? [{ field: "lessons", message: `${lessons} lessons are in this domain` }] : []),
-      ],
-    });
-  }
   await prisma.$transaction(async (tx) => {
+    // Lock the row first: every child insert takes a shared lock on it, so nothing can attach between
+    // the counts and the delete, and the counts stay inside the same transaction as the delete.
+    await tx.$queryRaw`SELECT id FROM domains WHERE id = ${domainId} FOR UPDATE`;
+    const [competencies, skills, lessons, achievements] = await Promise.all([
+      tx.competencies.count({ where: { domain_id: domainId } }),
+      tx.skills.count({ where: { competencies: { domain_id: domainId } } }),
+      tx.lesson.count({ where: { domain_id: domainId } }),
+      // student_achievement.domain_id cascades: a 204 must never destroy awarded achievements.
+      tx.student_achievement.count({ where: { domain_id: domainId } }),
+    ]);
+    if (competencies + skills + lessons + achievements > 0) {
+      throw createAppError("VALIDATION_ERROR", "Domain is in use", {
+        status: 409,
+        details: [
+          ...(competencies ? [{ field: "competencies", message: `${competencies} competencies are in this domain` }] : []),
+          ...(skills ? [{ field: "skills", message: `${skills} skills belong to its competencies` }] : []),
+          ...(lessons ? [{ field: "lessons", message: `${lessons} lessons are in this domain` }] : []),
+          ...(achievements ? [{ field: "student_achievement", message: `${achievements} student achievements were awarded in this domain` }] : []),
+        ],
+      });
+    }
     await tx.domains.delete({ where: { id: domainId } });
     await audit(tx, req, "domain.delete", { type: "domain", id: domainId }, { code: domain.code });
   });
@@ -118,14 +124,15 @@ adminCurriculumRouter.delete("/competencies/:competencyId", validate(competencyP
   const { competencyId } = getValid(req, competencyParams).params;
   const competency = await prisma.competencies.findUnique({ where: { id: competencyId }, select: { id: true, title_en: true } });
   if (!competency) throw createAppError("NOT_FOUND", "Competency not found");
-  const skills = await prisma.skills.count({ where: { competency_id: competencyId } });
-  if (skills > 0) {
-    throw createAppError("VALIDATION_ERROR", "Competency is in use", {
-      status: 409,
-      details: [{ field: "skills", message: `${skills} skills belong to this competency` }],
-    });
-  }
   await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM competencies WHERE id = ${competencyId} FOR UPDATE`;
+    const skills = await tx.skills.count({ where: { competency_id: competencyId } });
+    if (skills > 0) {
+      throw createAppError("VALIDATION_ERROR", "Competency is in use", {
+        status: 409,
+        details: [{ field: "skills", message: `${skills} skills belong to this competency` }],
+      });
+    }
     await tx.competencies.delete({ where: { id: competencyId } });
     await audit(tx, req, "competency.delete", { type: "competency", id: competencyId }, { title_en: competency.title_en });
   });
@@ -183,6 +190,13 @@ adminCurriculumRouter.get("/skills", validate(listSkills), async (req, res) => {
 const createSkill = { body: skillBody };
 adminCurriculumRouter.post("/skills", validate(createSkill), async (req, res) => {
   const body = getValid(req, createSkill).body;
+  if (body.is_published === true) {
+    // A brand-new skill has nothing published behind it, so it can never pass the publish checks.
+    throw createAppError("VALIDATION_ERROR", "A new skill cannot be created published", {
+      status: 422,
+      details: [{ field: "is_published", message: "create the skill first, then publish it once a lesson teaches it" }],
+    });
+  }
   const data = await prisma.$transaction(async (tx) => {
     const row = await tx.skills.create({ data: body, select: adminSkillSelect });
     await audit(tx, req, "skill.create", { type: "skill", id: row.id }, body);
@@ -298,13 +312,14 @@ adminCurriculumRouter.delete("/skills/:skillId", validate(skillParams), async (r
   const { skillId } = getValid(req, skillParams).params;
   const skill = await prisma.skills.findUnique({ where: { id: skillId }, select: { id: true, code: true } });
   if (!skill) throw createAppError("NOT_FOUND", "Skill not found");
-  const [activities, lessons, dependents, mastery] = await Promise.all([
+  const [activities, lessons, dependents, mastery, achievements] = await Promise.all([
     prisma.activities.count({ where: { skill_id: skillId } }),
     prisma.lesson_skill.count({ where: { skill_id: skillId } }),
     prisma.skill_prerequisite.count({ where: { prerequisite_skill_id: skillId } }),
     prisma.skill_mastery.count({ where: { skill_id: skillId } }),
+    prisma.student_achievement.count({ where: { skill_id: skillId } }),
   ]);
-  if (activities + lessons + dependents + mastery > 0) {
+  if (activities + lessons + dependents + mastery + achievements > 0) {
     throw createAppError("VALIDATION_ERROR", "Skill is in use", {
       status: 409,
       details: [
@@ -312,6 +327,7 @@ adminCurriculumRouter.delete("/skills/:skillId", validate(skillParams), async (r
         ...(lessons ? [{ field: "lessons", message: `${lessons} lessons are mapped to this skill` }] : []),
         ...(dependents ? [{ field: "prerequisites", message: `${dependents} skills have this skill as a prerequisite` }] : []),
         ...(mastery ? [{ field: "skill_mastery", message: `${mastery} students have mastery data for this skill` }] : []),
+        ...(achievements ? [{ field: "student_achievement", message: `${achievements} student achievements were awarded for this skill` }] : []),
       ],
     });
   }
@@ -371,6 +387,19 @@ adminCurriculumRouter.put("/skills/:skillId/prerequisites", validate(setPrereqs)
       await tx.skill_prerequisite.createMany({ data: list.map((p) => ({ skill_id: skillId, ...p })) });
     }
     await audit(tx, req, "skill.prerequisites.set", { type: "skill", id: skillId }, { before, after: list });
+    // The only place a prerequisite edge is created, so the invariant is enforced here too:
+    // a published skill must not depend on something a student cannot reach.
+    const target = await tx.skills.findUnique({ where: { id: skillId }, select: { is_published: true } });
+    if (target?.is_published && list.length) {
+      const rows = await tx.skills.findMany({ where: { id: { in: ids } }, select: { code: true, is_published: true } });
+      const unpublished = rows.filter((s) => !s.is_published);
+      if (unpublished.length) {
+        throw createAppError("VALIDATION_ERROR", "A published skill cannot require an unpublished skill", {
+          status: 422,
+          details: unpublished.map((s) => ({ field: "prerequisites", message: `${s.code} is not published` })),
+        });
+      }
+    }
     return tx.skill_prerequisite.findMany({
       where: { skill_id: skillId },
       select: { skill_id: true, prerequisite_skill_id: true, requirement_type: true },
@@ -506,8 +535,10 @@ adminCurriculumRouter.patch("/lessons/:lessonId", validate(updateLesson), async 
       if (skills.length) await tx.lesson_skill.createMany({ data: skills.map((s) => ({ lesson_id: params.lessonId, ...s })) });
     }
     // Checked after the change is applied and inside the transaction: content and is_published can arrive
-    // in the same request, and a lesson that fails the check rolls the whole change back.
-    if (fields.is_published === true) {
+    // in the same request, and a lesson that fails the check rolls the whole change back. It also runs
+    // when the lesson was already published, because editing a live lesson can strand students too.
+    const after = await tx.lesson.findUnique({ where: { id: params.lessonId }, select: { is_published: true } });
+    if (after?.is_published) {
       const problems = await publishProblems(tx, params.lessonId);
       if (problems.length) throw createAppError("LESSON_NOT_PUBLISHABLE", undefined, { details: problems });
     }
