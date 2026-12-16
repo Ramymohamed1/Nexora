@@ -236,8 +236,10 @@ model lesson {
   is_premium      Boolean           @default(false)
   is_published    Boolean           @default(false)
   order_index     Int               @default(0)
+  content_json    Json?
   activities      activities[]
   domains         domains           @relation(fields: [domain_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  lesson_media    lesson_media[]
   lesson_progress lesson_progress[]
   lesson_skill    lesson_skill[]
   recommendation  recommendation[]
@@ -304,6 +306,7 @@ model parent_link_code {
   used_at             DateTime?             @db.Timestamptz(6)
   replaced_at         DateTime?             @db.Timestamptz(6)
   created_at          DateTime              @default(now()) @db.Timestamptz(6)
+  locked_until        DateTime?             @db.Timestamptz(6)
   parent_profile      parent_profile?       @relation(fields: [parent_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   student_profile     student_profile       @relation(fields: [student_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   parent_student_link parent_student_link[]
@@ -528,6 +531,7 @@ model student_profile {
   xp_points            Int                   @default(0)
   streak_days          Int                   @default(0)
   daily_goal_minutes   Int                   @default(15)
+  avatar_code          String?               @db.VarChar(20)
   attempts             attempts[]
   challenge_attempt    challenge_attempt[]
   deletion_request     deletion_request[]
@@ -582,4 +586,32 @@ model users {
   student_profile      student_profile?
 
   @@index([activation_deadline], map: "ix_users_pending", where: raw("(account_status = 'pending_parent_link'::text)"))
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model lesson_media {
+  id                   Int     @id @default(autoincrement())
+  lesson_id            Int
+  code                 String  @unique @db.VarChar(50)
+  media_type           String
+  source               String
+  video_role           String?
+  placement            String  @db.VarChar(20)
+  language             String? @db.VarChar(2)
+  title                String? @db.VarChar(300)
+  channel              String? @db.VarChar(200)
+  url                  String?
+  subtitles_url        String?
+  has_arabic_subtitles Boolean @default(false)
+  duration_sec         Int?
+  start_sec            Int?
+  end_sec              Int?
+  alt_ar               String?
+  alt_en               String?
+  brief_en             String?
+  review_status        String  @default("needs_review")
+  order_index          Int     @default(0)
+  lesson               lesson  @relation(fields: [lesson_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([lesson_id, order_index], map: "ix_media_lesson")
 }
