@@ -1,0 +1,150 @@
+/**
+ * Publish rules for curriculum content, as pure functions.
+ *
+ * The rule these encode: publishing is a promise that a student can start the thing and finish it, so
+ * anything that would go live broken is refused here, before it reaches a student. Each function returns
+ * the problems it found, in the same { field, message } shape the API already returns for validation
+ * errors, so the admin sees which field to fix.
+ */
+
+export interface Problem {
+  field: string;
+  message: string;
+}
+
+const filled = (value: unknown): boolean => typeof value === "string" && value.trim().length > 0;
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const asList = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+
+/** The question prompt, under whichever name this activity type uses. */
+const PROMPT_KEYS = ["stem_en", "stem_ar", "instructions_en", "instructions_ar", "task_en", "task_ar"];
+/** Types that are graded from a simulation config rather than from options. */
+const SIMULATION_TYPES = new Set(["simulation", "troubleshooting", "mission_step"]);
+/**
+ * What is wrong with one activity's payload, judged by its type. Empty when a student could answer it
+ * and the server could grade the answer.
+ */
+export function activityPayloadProblems(type: string, payload: unknown): Problem[] {
+  const problems: Problem[] = [];
+  if (!isObject(payload)) {
+    return [{ field: "payload_json", message: "the activity has no content: payload_json is missing or not an object" }];
+  }
+  if (!PROMPT_KEYS.some((key) => filled(payload[key]))) {
+    problems.push({ field: "payload_json", message: "the activity has no question or instruction text" });
+  }
+
+  const options = asList(payload.options).filter(isObject);
+  const hasConfig = isObject(payload.config) && Object.keys(payload.config).length > 0;
+
+  // The shape decides, not the type name: a troubleshooting question is often a plain multiple choice,
+  // and a simulation is worked on rather than answered. Judging by type alone would refuse real content.
+  if (options.length > 0) {
+    if (options.length < 2) {
+      problems.push({ field: "payload_json.options", message: `a ${type} needs at least two options` });
+    }
+    const withoutText = options.filter((option) => !filled(option.text_en) && !filled(option.text_ar));
+    if (withoutText.length > 0) {
+      problems.push({ field: "payload_json.options", message: `${withoutText.length} option(s) have no text` });
+    }
+    const correct = options.filter((option) => option.correct === true);
+    if (correct.length === 0) {
+      problems.push({ field: "payload_json.options", message: "no option is marked correct, so the answer cannot be graded" });
+    }
+    if ((type === "single_choice" || type === "true_false") && correct.length > 1) {
+      problems.push({ field: "payload_json.options", message: `a ${type} must have exactly one correct option, this one has ${correct.length}` });
+    }
+    if (type === "multiple_select" && correct.length === options.length && options.length > 1) {
+      problems.push({ field: "payload_json.options", message: "every option is marked correct, which is not a question" });
+    }
+  } else if (hasConfig || SIMULATION_TYPES.has(type)) {
+    if (!hasConfig) {
+      problems.push({ field: "payload_json.config", message: `a ${type} needs a config, which is what the student works on` });
+    }
+    if (!isObject(payload.scoring) || Object.keys(payload.scoring).length === 0) {
+      problems.push({ field: "payload_json.scoring", message: `a ${type} needs a scoring block, or the server cannot grade it` });
+    }
+    if (!filled(payload.success_criteria_en) && !filled(payload.success_criteria_ar)) {
+      problems.push({ field: "payload_json.success_criteria_en", message: `a ${type} needs success criteria` });
+    }
+  } else if (type !== "practical_task") {
+    problems.push({
+      field: "payload_json.options",
+      message: `a ${type} needs either options to choose from or a config to work on`,
+    });
+  }
+
+  if (type === "practical_task") {
+    if (!filled(payload.success_criteria) && !filled(payload.success_criteria_en)) {
+      problems.push({ field: "payload_json.success_criteria", message: "a practical task needs success criteria, or nobody can tell when it is done" });
+    }
+  }
+
+  return problems;
+}
+
+export interface ActivityForPublish {
+  type: string;
+  question_set: string;
+  simulation_template?: string | null;
+  payload_json?: unknown;
+}
+
+/** What is wrong with an activity that is about to be published. */
+export function activityPublishProblems(activity: ActivityForPublish): Problem[] {
+  const problems: Problem[] = [];
+  if (activity.type === "simulation" && !filled(activity.simulation_template)) {
+    problems.push({ field: "simulation_template", message: "required when type = simulation" });
+  }
+  if (activity.question_set === "quiz" || activity.question_set === "diagnostic" || activity.question_set === "challenge") {
+    if (!activity.payload_json) {
+      problems.push({ field: "payload_json", message: `a ${activity.question_set} question cannot be published without content` });
+    }
+  }
+  problems.push(...activityPayloadProblems(activity.type, activity.payload_json));
+  return problems;
+}
+
+/** True when a student could answer this activity and the server could grade it. */
+export function isAnswerable(activity: ActivityForPublish): boolean {
+  return activityPublishProblems(activity).length === 0;
+}
+
+export interface PrerequisiteForPublish {
+  id: number;
+  code?: string | null;
+  is_published: boolean;
+  requirement_type: string;
+}
+
+export interface SkillForPublish {
+  code?: string | null;
+  is_published: boolean;
+  prerequisites: PrerequisiteForPublish[];
+  published_lessons: number;
+  published_activities: number;
+}
+
+/**
+ * What is wrong with a skill that is about to be published. A published skill with no content is a dead
+ * end in the student's path, and a published skill whose required prerequisite is unpublished is a
+ * prerequisite the student can never meet.
+ */
+export function skillPublishProblems(skill: SkillForPublish): Problem[] {
+  if (!skill.is_published) return [];
+  const problems: Problem[] = [];
+  const missing = skill.prerequisites.filter((p) => p.requirement_type === "required" && !p.is_published);
+  if (missing.length > 0) {
+    problems.push({
+      field: "prerequisites",
+      message: `required prerequisites must be published first: ${missing.map((p) => p.code ?? `#${p.id}`).join(", ")}`,
+    });
+  }
+  if (skill.published_lessons === 0 && skill.published_activities === 0) {
+    problems.push({
+      field: "content",
+      message: "nothing published teaches this skill yet: add a published lesson or activity for it",
+    });
+  }
+  return problems;
+}
