@@ -164,3 +164,24 @@ test("a skill with published content and published prerequisites passes", () => 
     [],
   );
 });
+
+test("an Arabic-only practical task is publishable", () => {
+  assert.deepEqual(
+    activityPublishProblems({
+      type: "practical_task",
+      question_set: "practical",
+      payload_json: { instructions_ar: "نفّذ الخطوات", success_criteria_ar: "أكمل كل خطوة" },
+    }),
+    [],
+  );
+});
+
+test("a practical task with no success criteria in either language is refused", () => {
+  const problems = activityPublishProblems({
+    type: "practical_task",
+    question_set: "practical",
+    payload_json: { instructions_ar: "نفّذ الخطوات" },
+  });
+  assert.equal(problems.length, 1);
+  assert.match(problems[0].message, /success criteria/);
+});
