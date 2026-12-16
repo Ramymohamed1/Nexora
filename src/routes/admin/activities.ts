@@ -6,6 +6,7 @@ import { ActivityDifficulty, ActivityType, QuestionSet } from "../../lib/enums";
 import { createAppError } from "../../lib/errors";
 import { paginationQuery, toPageMeta, toSkipTake } from "../../lib/pagination";
 import { prisma } from "../../lib/prisma";
+import { activityPublishProblems } from "../../lib/publishRules";
 import { sendResponse } from "../../lib/response";
 import { idParam } from "../../lib/schema";
 import { activitySelect } from "../../lib/serialize";
@@ -41,6 +42,18 @@ function activityProblems(a: ActivityFields) {
     problems.push({ field: "simulation_template", message: "required when type = simulation" });
   }
   return problems;
+}
+
+/** Publishing is a promise that a student can answer it, so an unanswerable activity is refused. */
+function assertPublishable(a: ActivityFields) {
+  if (a.is_published !== true) return;
+  const problems = activityPublishProblems({
+    type: a.type as string,
+    question_set: a.question_set as string,
+    simulation_template: a.simulation_template ?? null,
+    payload_json: a.payload_json,
+  });
+  if (problems.length) throw createAppError("VALIDATION_ERROR", "Activity is not publishable", { status: 422, details: problems });
 }
 
 const toDb = ({ payload_json, ...rest }: ActivityFields) => ({
@@ -93,6 +106,7 @@ adminActivitiesRouter.post("/activities", validate(createActivity), async (req, 
   const body = getValid(req, createActivity).body;
   const problems = activityProblems(body);
   if (problems.length) throw createAppError("VALIDATION_ERROR", undefined, { status: 422, details: problems });
+  assertPublishable(body);
   const id = await prisma.$transaction(async (tx) => {
     const row = await tx.activities.create({ data: { lesson_id: null, ...toDb(body) } as Prisma.activitiesUncheckedCreateInput, select: { id: true } });
     await audit(tx, req, "activity.create", { type: "activity", id: row.id }, { ...body, payload_json: undefined });
@@ -114,12 +128,14 @@ adminActivitiesRouter.patch("/activities/:activityId", validate(updateActivity),
   const { params, body } = getValid(req, updateActivity);
   const current = await prisma.activities.findUnique({
     where: { id: params.activityId },
-    select: { lesson_id: true, type: true, question_set: true, simulation_template: true },
+    select: { lesson_id: true, type: true, question_set: true, simulation_template: true, payload_json: true, is_published: true },
   });
   if (!current) throw createAppError("NOT_FOUND", "Activity not found");
   const merged = { ...current, ...body } as ActivityFields;
   const problems = activityProblems(merged);
   if (problems.length) throw createAppError("VALIDATION_ERROR", undefined, { status: 422, details: problems });
+  // Re-checked on every edit of a published activity: changing its payload can break a live question.
+  assertPublishable(merged);
   if (body.question_set && ["quiz", "diagnostic", "challenge"].includes(body.question_set)) {
     const hints = await prisma.activity_hints.count({ where: { activity_id: params.activityId } });
     if (hints) {
