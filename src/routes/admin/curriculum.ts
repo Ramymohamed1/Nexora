@@ -248,7 +248,8 @@ async function assertSkillPublishable(skillId: number) {
     prisma.skills.findUnique({ where: { id: skillId }, select: { code: true } }),
     prisma.skill_prerequisite.findMany({ where: { skill_id: skillId }, select: { requirement_type: true, prerequisite_skill_id: true } }),
     prisma.lesson_skill.count({ where: { skill_id: skillId, lesson: { is_published: true } } }),
-    prisma.activities.count({ where: { skill_id: skillId, is_published: true } }),
+    // Only activities a student can reach: an activity in an unpublished lesson is not published content.
+    prisma.activities.count({ where: { skill_id: skillId, is_published: true, lesson: { is_published: true } } }),
   ]);
   if (!skill) throw createAppError("NOT_FOUND", "Skill not found");
   const prerequisiteSkills = await prisma.skills.findMany({
