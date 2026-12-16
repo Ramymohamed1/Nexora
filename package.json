@@ -10,6 +10,9 @@
     "db:generate": "prisma generate",
     "db:deploy": "prisma migrate deploy",
     "db:seed": "tsx prisma/seed.ts",
+    "db:seed:demo": "tsx prisma/seed-demo.ts",
+    "media:link": "tsx scripts/link-media.ts",
+    "dev:tokens": "tsx scripts/dev-tokens.ts",
     "db:check": "tsx scripts/db-check.ts",
     "test": "tsx --test tests/*.test.ts"
   },
@@ -38,7 +41,9 @@
     "pg": "^8.23.1",
     "swagger": "^0.7.5",
     "swagger-ui-express": "^5.0.1",
-    "zod": "^4.6.7"
+    "zod": "^4.6.7",
+    "pino": "^10.4.0",
+    "pino-http": "^11.0.0"
   },
   "devDependencies": {
     "@types/bcrypt": "^6.0.0",
@@ -51,6 +56,7 @@
     "@types/swagger-ui-express": "^4.1.8",
     "prisma": "^7.10.1",
     "tsx": "^4.23.15",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "pino-pretty": "^13.2.0"
   }
 }
