@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
+import type { Prisma } from "../../../generated/prisma/client";
 import { audit } from "../../lib/audit";
 import { AgeBand, LessonSkillRole, RequirementType, SkillDifficulty, queryBool } from "../../lib/enums";
 import { createAppError } from "../../lib/errors";
@@ -7,6 +8,8 @@ import { paginationQuery, toPageMeta, toSkipTake } from "../../lib/pagination";
 import { prisma } from "../../lib/prisma";
 import { sendResponse } from "../../lib/response";
 import { idParam } from "../../lib/schema";
+import { cycleFromChange, findCycle, layers } from "../../lib/prerequisiteGraph";
+import { isAnswerable, skillPublishProblems } from "../../lib/publishRules";
 import { lessonDetailSelect, lessonSelect, num, prereqSelect, skillSelect, toLesson, withPrerequisites } from "../../lib/serialize";
 import { getValid, validate } from "../../middlewares/validate";
 import { idParams, nullableText, patchOf, text } from "./util";
@@ -47,6 +50,34 @@ adminCurriculumRouter.patch("/domains/:domainId", validate(updateDomain), async 
   sendResponse(res, { data });
 });
 
+// DELETE /admin/domains/:domainId  (409 while anything still belongs to it)
+const domainParams = idParams("domainId");
+adminCurriculumRouter.delete("/domains/:domainId", validate(domainParams), async (req, res) => {
+  const { domainId } = getValid(req, domainParams).params;
+  const domain = await prisma.domains.findUnique({ where: { id: domainId }, select: { id: true, code: true } });
+  if (!domain) throw createAppError("NOT_FOUND", "Domain not found");
+  const [competencies, skills, lessons] = await Promise.all([
+    prisma.competencies.count({ where: { domain_id: domainId } }),
+    prisma.skills.count({ where: { competencies: { domain_id: domainId } } }),
+    prisma.lesson.count({ where: { domain_id: domainId } }),
+  ]);
+  if (competencies + skills + lessons > 0) {
+    throw createAppError("VALIDATION_ERROR", "Domain is in use", {
+      status: 409,
+      details: [
+        ...(competencies ? [{ field: "competencies", message: `${competencies} competencies are in this domain` }] : []),
+        ...(skills ? [{ field: "skills", message: `${skills} skills belong to its competencies` }] : []),
+        ...(lessons ? [{ field: "lessons", message: `${lessons} lessons are in this domain` }] : []),
+      ],
+    });
+  }
+  await prisma.$transaction(async (tx) => {
+    await tx.domains.delete({ where: { id: domainId } });
+    await audit(tx, req, "domain.delete", { type: "domain", id: domainId }, { code: domain.code });
+  });
+  res.status(204).end();
+});
+
 /* ───────────────────────── Competencies ───────────────────────── */
 
 const competencyBody = z.object({
@@ -79,6 +110,26 @@ adminCurriculumRouter.patch("/competencies/:competencyId", validate(updateCompet
     return row;
   });
   sendResponse(res, { data });
+});
+
+// DELETE /admin/competencies/:competencyId  (409 while skills still belong to it)
+const competencyParams = idParams("competencyId");
+adminCurriculumRouter.delete("/competencies/:competencyId", validate(competencyParams), async (req, res) => {
+  const { competencyId } = getValid(req, competencyParams).params;
+  const competency = await prisma.competencies.findUnique({ where: { id: competencyId }, select: { id: true, title_en: true } });
+  if (!competency) throw createAppError("NOT_FOUND", "Competency not found");
+  const skills = await prisma.skills.count({ where: { competency_id: competencyId } });
+  if (skills > 0) {
+    throw createAppError("VALIDATION_ERROR", "Competency is in use", {
+      status: 409,
+      details: [{ field: "skills", message: `${skills} skills belong to this competency` }],
+    });
+  }
+  await prisma.$transaction(async (tx) => {
+    await tx.competencies.delete({ where: { id: competencyId } });
+    await audit(tx, req, "competency.delete", { type: "competency", id: competencyId }, { title_en: competency.title_en });
+  });
+  res.status(204).end();
 });
 
 /* ───────────────────────── Skills ───────────────────────── */
@@ -140,6 +191,31 @@ adminCurriculumRouter.post("/skills", validate(createSkill), async (req, res) =>
   sendResponse(res, { status: 201, data: toAdminSkill(data) });
 });
 
+// GET /admin/skills/graph  (every skill and edge at once, so an admin screen can draw the graph)
+// Declared before /skills/:skillId, otherwise "graph" is read as a skill id.
+adminCurriculumRouter.get("/skills/graph", async (_req, res) => {
+  const [skills, edges] = await Promise.all([
+    prisma.skills.findMany({
+      select: { id: true, code: true, title_en: true, title_ar: true, is_published: true, competency_id: true },
+      orderBy: { id: "asc" },
+    }),
+    prisma.skill_prerequisite.findMany({
+      select: { skill_id: true, prerequisite_skill_id: true, requirement_type: true },
+      orderBy: [{ skill_id: "asc" }, { prerequisite_skill_id: "asc" }],
+    }),
+  ]);
+  sendResponse(res, {
+    data: {
+      skills,
+      edges,
+      // Skills with no prerequisites first: the order a student can work through them.
+      layers: layers(edges, skills.map((s) => s.id)),
+      // A loop in stored data is reported rather than hidden; the API refuses to create one.
+      cycle: findCycle(edges),
+    },
+  });
+});
+
 // GET /admin/skills/:skillId
 const skillParams = idParams("skillId");
 adminCurriculumRouter.get("/skills/:skillId", validate(skillParams), async (req, res) => {
@@ -149,10 +225,68 @@ adminCurriculumRouter.get("/skills/:skillId", validate(skillParams), async (req,
   sendResponse(res, { data: toAdminSkill(row) });
 });
 
+/**
+ * A skill can be published only when a student can actually get to it and through it: every required
+ * prerequisite is published, and something published teaches it.
+ */
+async function assertSkillPublishable(skillId: number) {
+  const [skill, prerequisites, publishedLessons, publishedActivities] = await Promise.all([
+    prisma.skills.findUnique({ where: { id: skillId }, select: { code: true } }),
+    prisma.skill_prerequisite.findMany({
+      where: { skill_id: skillId },
+      select: {
+        requirement_type: true,
+        skills_skill_prerequisite_prerequisite_skill_idToskills: { select: { id: true, code: true, is_published: true } },
+      },
+    }),
+    prisma.lesson_skill.count({ where: { skill_id: skillId, lesson: { is_published: true } } }),
+    prisma.activities.count({ where: { skill_id: skillId, is_published: true } }),
+  ]);
+  if (!skill) throw createAppError("NOT_FOUND", "Skill not found");
+  const problems = skillPublishProblems({
+    code: skill.code,
+    is_published: true,
+    prerequisites: prerequisites.map((p) => ({
+      id: p.skills_skill_prerequisite_prerequisite_skill_idToskills.id,
+      code: p.skills_skill_prerequisite_prerequisite_skill_idToskills.code,
+      is_published: p.skills_skill_prerequisite_prerequisite_skill_idToskills.is_published,
+      requirement_type: p.requirement_type,
+    })),
+    published_lessons: publishedLessons,
+    published_activities: publishedActivities,
+  });
+  if (problems.length) throw createAppError("VALIDATION_ERROR", "Skill is not publishable", { status: 422, details: problems });
+}
+
+/** The other direction: unpublishing a skill leaves every published skill that requires it unreachable. */
+async function assertSkillUnpublishable(skillId: number) {
+  const dependents = await prisma.skill_prerequisite.findMany({
+    where: {
+      prerequisite_skill_id: skillId,
+      requirement_type: "required",
+      skills_skill_prerequisite_skill_idToskills: { is_published: true },
+    },
+    select: { skills_skill_prerequisite_skill_idToskills: { select: { id: true, code: true } } },
+  });
+  if (dependents.length > 0) {
+    throw createAppError("VALIDATION_ERROR", "Published skills require this skill", {
+      status: 409,
+      details: dependents.map((d) => ({
+        field: "is_published",
+        message: `${d.skills_skill_prerequisite_skill_idToskills.code} is published and requires this skill`,
+      })),
+    });
+  }
+}
+
 // PATCH /admin/skills/:skillId
 const updateSkill = { ...skillParams, body: patchOf(skillBody) };
 adminCurriculumRouter.patch("/skills/:skillId", validate(updateSkill), async (req, res) => {
   const { params, body } = getValid(req, updateSkill);
+  const current = await prisma.skills.findUnique({ where: { id: params.skillId }, select: { id: true, is_published: true } });
+  if (!current) throw createAppError("NOT_FOUND", "Skill not found");
+  if (body.is_published === true && !current.is_published) await assertSkillPublishable(params.skillId);
+  if (body.is_published === false && current.is_published) await assertSkillUnpublishable(params.skillId);
   const data = await prisma.$transaction(async (tx) => {
     const row = await tx.skills.update({ where: { id: params.skillId }, data: body, select: adminSkillSelect });
     await audit(tx, req, "skill.update", { type: "skill", id: row.id }, body);
@@ -205,13 +339,10 @@ adminCurriculumRouter.put("/skills/:skillId/prerequisites", validate(setPrereqs)
   const list = body.prerequisites;
 
   const ids = list.map((p) => p.prerequisite_skill_id);
-  if (ids.includes(skillId)) {
-    throw createAppError("PREREQUISITE_CYCLE", "A skill cannot be its own prerequisite");
-  }
   if (new Set(ids).size !== ids.length) {
     throw createAppError("VALIDATION_ERROR", undefined, { details: [{ field: "prerequisites", message: "duplicate prerequisite_skill_id" }] });
   }
-  const existing = await prisma.skills.findMany({ where: { id: { in: [skillId, ...ids] } }, select: { id: true } });
+  const existing = await prisma.skills.findMany({ where: { id: { in: [skillId, ...ids] } }, select: { id: true, code: true } });
   if (!existing.some((s) => s.id === skillId)) throw createAppError("NOT_FOUND", "Skill not found");
   const missing = ids.filter((id) => !existing.some((s) => s.id === id));
   if (missing.length) {
@@ -220,18 +351,16 @@ adminCurriculumRouter.put("/skills/:skillId/prerequisites", validate(setPrereqs)
     });
   }
 
-  // Cycle check on the graph after the change: can skillId be reached from one of its new prerequisites?
-  const edges = await prisma.skill_prerequisite.findMany({ where: { NOT: { skill_id: skillId } }, select: { skill_id: true, prerequisite_skill_id: true } });
-  const next = new Map<number, number[]>();
-  for (const e of edges) next.set(e.skill_id, [...(next.get(e.skill_id) ?? []), e.prerequisite_skill_id]);
-  const stack = [...ids];
-  const seen = new Set<number>();
-  while (stack.length) {
-    const s = stack.pop()!;
-    if (s === skillId) throw createAppError("PREREQUISITE_CYCLE");
-    if (seen.has(s)) continue;
-    seen.add(s);
-    stack.push(...(next.get(s) ?? []));
+  // Cycle check on the graph the change would produce. The loop is named in the error, because
+  // "HW-03 -> HW-07 -> HW-03" tells the admin which link to remove and "cycle" does not.
+  const edges = await prisma.skill_prerequisite.findMany({ select: { skill_id: true, prerequisite_skill_id: true } });
+  const cycle = cycleFromChange(edges, skillId, ids);
+  if (cycle) {
+    const codeOf = new Map(existing.map((s) => [s.id, s.code]));
+    const label = cycle.map((id) => codeOf.get(id) ?? `#${id}`).join(" -> ");
+    throw createAppError("PREREQUISITE_CYCLE", `This would create a loop: ${label}`, {
+      details: [{ field: "prerequisites", message: label }],
+    });
   }
 
   const data = await prisma.$transaction(async (tx) => {
@@ -272,31 +401,38 @@ const lessonBody = z.object({
   skills: lessonSkills.optional(),
 });
 
+/** Activity types that count as the lesson's practical part. */
+const PRACTICAL_TYPES = new Set(["practical_task", "simulation", "troubleshooting"]);
+
 /**
- * A lesson can be published only with content, a published quiz and a published practical activity.
- * Returns the list of missing parts (empty = publishable).
+ * A lesson can be published only with content, a published quiz that can actually be answered, and a
+ * published practical activity a student can complete. Returns the list of missing parts (empty = publishable).
+ * Takes the client so it can run inside the same transaction as the change it is checking.
  */
-async function publishProblems(lessonId: number) {
-  const [lesson, quiz, practical] = await Promise.all([
-    prisma.lesson.findUnique({ where: { id: lessonId }, select: { content_json: true, content_ar: true, content_en: true } }),
-    prisma.activities.count({ where: { lesson_id: lessonId, question_set: "quiz", is_published: true } }),
-    prisma.activities.count({
-      where: {
-        lesson_id: lessonId,
-        is_published: true,
-        OR: [{ question_set: "activity" }, { type: { in: ["practical_task", "simulation", "troubleshooting"] } }],
-      },
+async function publishProblems(db: Prisma.TransactionClient, lessonId: number) {
+  const [lesson, activities] = await Promise.all([
+    db.lesson.findUnique({ where: { id: lessonId }, select: { content_json: true, content_ar: true, content_en: true } }),
+    db.activities.findMany({
+      where: { lesson_id: lessonId, is_published: true },
+      select: { type: true, question_set: true, simulation_template: true, payload_json: true },
     }),
   ]);
   const problems: { field: string; message: string }[] = [];
   if (!lesson?.content_json && !lesson?.content_ar && !lesson?.content_en) problems.push({ field: "content", message: "the lesson has no content" });
-  if (quiz === 0) problems.push({ field: "quiz", message: "the lesson has no published quiz question" });
-  if (practical === 0) problems.push({ field: "practical", message: "the lesson has no published practical activity" });
+
+  const quiz = activities.filter((a) => a.question_set === "quiz");
+  const practical = activities.filter((a) => a.question_set === "activity" || PRACTICAL_TYPES.has(a.type));
+  if (quiz.length === 0) problems.push({ field: "quiz", message: "the lesson has no published quiz question" });
+  else if (!quiz.some(isAnswerable)) problems.push({ field: "quiz", message: "its published quiz questions cannot be answered or graded (check payload_json)" });
+
+  if (practical.length === 0) problems.push({ field: "practical", message: "the lesson has no published practical activity" });
+  else if (!practical.some(isAnswerable)) problems.push({ field: "practical", message: "its published practical activity has nothing a student can complete (check payload_json)" });
+
   return problems;
 }
 
 async function assertPublishable(lessonId: number) {
-  const problems = await publishProblems(lessonId);
+  const problems = await publishProblems(prisma, lessonId);
   if (problems.length) throw createAppError("LESSON_NOT_PUBLISHABLE", undefined, { details: problems });
 }
 
@@ -349,7 +485,7 @@ adminCurriculumRouter.get("/lessons/:lessonId", validate(lessonParams), async (r
     data: {
       ...toLesson(row),
       activity_counts: Object.fromEntries(counts.map((c) => [c.question_set, c._count._all])),
-      publish_problems: await publishProblems(lessonId),
+      publish_problems: await publishProblems(prisma, lessonId),
     },
   });
 });
@@ -362,12 +498,17 @@ adminCurriculumRouter.patch("/lessons/:lessonId", validate(updateLesson), async 
   const skills = rawSkills as z.output<typeof lessonSkills> | undefined;
   const exists = await prisma.lesson.findUnique({ where: { id: params.lessonId }, select: { id: true } });
   if (!exists) throw createAppError("NOT_FOUND", "Lesson not found");
-  if (fields.is_published === true) await assertPublishable(params.lessonId);
   await prisma.$transaction(async (tx) => {
     if (Object.keys(fields).length) await tx.lesson.update({ where: { id: params.lessonId }, data: fields });
     if (skills) {
       await tx.lesson_skill.deleteMany({ where: { lesson_id: params.lessonId } });
       if (skills.length) await tx.lesson_skill.createMany({ data: skills.map((s) => ({ lesson_id: params.lessonId, ...s })) });
+    }
+    // Checked after the change is applied and inside the transaction: content and is_published can arrive
+    // in the same request, and a lesson that fails the check rolls the whole change back.
+    if (fields.is_published === true) {
+      const problems = await publishProblems(tx, params.lessonId);
+      if (problems.length) throw createAppError("LESSON_NOT_PUBLISHABLE", undefined, { details: problems });
     }
     await audit(tx, req, "lesson.update", { type: "lesson", id: params.lessonId }, body);
   });
