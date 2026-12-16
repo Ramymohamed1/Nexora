@@ -20,6 +20,11 @@ test("a diamond is not a loop", () => {
   assert.equal(findCycle([edge(2, 1), edge(3, 1), edge(4, 2), edge(4, 3)]), null);
 });
 
+test("a self-loop is found", () => {
+  const cycle = findCycle([edge(1, 1)]);
+  assert.deepEqual(cycle, [1, 1]);
+});
+
 test("a two-skill loop is found and named", () => {
   const cycle = findCycle([edge(1, 2), edge(2, 1)]);
   assert.ok(cycle);
