@@ -75,7 +75,7 @@ export function activityPayloadProblems(type: string, payload: unknown): Problem
   }
 
   if (type === "practical_task") {
-    if (!filled(payload.success_criteria) && !filled(payload.success_criteria_en)) {
+    if (!filled(payload.success_criteria) && !filled(payload.success_criteria_en) && !filled(payload.success_criteria_ar)) {
       problems.push({ field: "payload_json.success_criteria", message: "a practical task needs success criteria, or nobody can tell when it is done" });
     }
   }
