@@ -11,7 +11,9 @@
     "db:deploy": "prisma migrate deploy",
     "db:seed": "tsx prisma/seed.ts",
     "db:seed:demo": "tsx prisma/seed-demo.ts",
-    "db:check": "tsx scripts/db-check.ts"
+    "db:check": "tsx scripts/db-check.ts",
+    "media:link": "tsx scripts/link-media.ts",
+    "dev:tokens": "tsx scripts/dev-tokens.ts"
   },
   "repository": {
     "type": "git",
