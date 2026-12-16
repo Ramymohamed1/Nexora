@@ -48,6 +48,9 @@ export function findCycle(edges: PrerequisiteEdge[]): number[] | null {
       const seen = state.get(dependency);
       if (seen === "visiting") {
         const from = frame.path.indexOf(dependency);
+        // A node is "visiting" only while it is on the stack, so this is never -1; guarded anyway so a
+        // future change cannot turn slice(-1) into a one-element "cycle".
+        if (from < 0) continue;
         return [...frame.path.slice(from), dependency];
       }
       if (seen === "done") continue;
