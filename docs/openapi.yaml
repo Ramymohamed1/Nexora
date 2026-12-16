@@ -6931,6 +6931,80 @@ paths:
                 success: false
                 message: Resource not found
                 code: NOT_FOUND
+    delete:
+      tags:
+        - Admin
+      summary: Delete a domain
+      operationId: deleteAdminDomainsByDomainId
+      description: |-
+        Fails with 409 while competencies, skills, lessons or awarded student achievements still belong to it.
+
+        Allowed roles: admin.
+      x-roles:
+        - admin
+      parameters:
+        - name: domainId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '204':
+          description: Success
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
+        '409':
+          description: Domain is in use
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Domain is in use
+                code: VALIDATION_ERROR
   /admin/competencies:
     post:
       tags:
@@ -7073,6 +7147,80 @@ paths:
                 success: false
                 message: Resource not found
                 code: NOT_FOUND
+    delete:
+      tags:
+        - Admin
+      summary: Delete a competency
+      operationId: deleteAdminCompetenciesByCompetencyId
+      description: |-
+        Fails with 409 while skills still belong to it.
+
+        Allowed roles: admin.
+      x-roles:
+        - admin
+      parameters:
+        - name: competencyId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '204':
+          description: Success
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
+        '409':
+          description: Competency is in use
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Competency is in use
+                code: VALIDATION_ERROR
   /admin/skills:
     get:
       tags:
@@ -7461,6 +7609,126 @@ paths:
                 success: false
                 message: Skill is in use
                 code: VALIDATION_ERROR
+  /admin/skills/graph:
+    get:
+      tags:
+        - Admin
+      summary: Every skill and prerequisite edge in one read, with layer order and any cycle found in the data
+      operationId: getAdminSkillsGraph
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: object
+                    properties:
+                      skills:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                              format: int32
+                              minimum: 1
+                              example: 1
+                            code:
+                              type: string
+                            title_en:
+                              type: string
+                            title_ar:
+                              type: string
+                            is_published:
+                              type: boolean
+                            competency_id:
+                              type: integer
+                              format: int32
+                              minimum: 1
+                              example: 1
+                          required:
+                            - id
+                            - code
+                            - title_en
+                            - title_ar
+                            - is_published
+                            - competency_id
+                      edges:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            skill_id:
+                              type: integer
+                              format: int32
+                              minimum: 1
+                              example: 1
+                            prerequisite_skill_id:
+                              type: integer
+                              format: int32
+                              minimum: 1
+                              example: 1
+                            requirement_type:
+                              type: string
+                          required:
+                            - skill_id
+                            - prerequisite_skill_id
+                            - requirement_type
+                      layers:
+                        type: array
+                        items:
+                          type: array
+                          items:
+                            type: integer
+                            format: int32
+                            minimum: 1
+                            example: 1
+                      cycle:
+                        type:
+                          - array
+                          - 'null'
+                        items:
+                          type: integer
+                          format: int32
+                          minimum: 1
+                          example: 1
+                    required:
+                      - skills
+                      - edges
+                      - layers
+                      - cycle
+                required:
+                  - success
+                  - data
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
   /admin/skills/{skillId}/prerequisites:
     put:
       tags:
