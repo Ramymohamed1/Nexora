@@ -34,6 +34,26 @@ function normalizeError(err: unknown): AppError {
     return createAppError("UNAUTHORIZED", "Missing or invalid access token", { cause: err });
   }
 
+  // Prisma: unique value already used (e.g. a duplicate code) -> 409.
+  if (name === "PrismaClientKnownRequestError" && prop(err, "code") === "P2002") {
+    const target = prop(prop(err, "meta"), "target");
+    const fields = Array.isArray(target) ? target.map(String) : [];
+    return createAppError("VALIDATION_ERROR", "This value already exists", {
+      status: 409,
+      details: fields.map((field) => ({ field, message: "already exists" })),
+      cause: err,
+    });
+  }
+  // Prisma: a referenced row (e.g. domain_id) does not exist -> 400.
+  if (name === "PrismaClientKnownRequestError" && prop(err, "code") === "P2003") {
+    return createAppError("VALIDATION_ERROR", "A referenced record does not exist", { cause: err });
+  }
+
+  // Express static: missing media file / forbidden path.
+  const status = prop(err, "status");
+  if (status === 404) return createAppError("NOT_FOUND", undefined, { cause: err });
+  if (status === 403) return createAppError("FORBIDDEN", undefined, { cause: err });
+
   // Prisma: a record that an update/delete needed does not exist.
   if (name === "PrismaClientKnownRequestError" && prop(err, "code") === "P2025") {
     return createAppError("NOT_FOUND", undefined, { cause: err });

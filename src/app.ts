@@ -1,7 +1,10 @@
+import path from "node:path";
 import cors from "cors";
 import express, { type Router } from "express";
 import helmet from "helmet";
 import { env } from "./config/env";
+import { setupSwagger } from "./config/swagger";
+import { devCheckoutRouter } from "./routes/devCheckout";
 import { errorHandler } from "./middlewares/errorHandler";
 import { httpLogger } from "./middlewares/httpLogger";
 import { notFound } from "./middlewares/notFound";
@@ -16,7 +19,8 @@ export function createApp(router: Router = apiRouter) {
 
   app.use(requestContext);
   app.use(httpLogger);
-  app.use(helmet());
+  // cross-origin: the app (another origin) loads lesson pictures and videos from /media.
+  app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
   app.use(cors({ origin: env.CORS_ORIGINS.length > 0 ? env.CORS_ORIGINS : false }));
   app.use(
     express.json({
@@ -26,6 +30,14 @@ export function createApp(router: Router = apiRouter) {
       },
     }),
   );
+
+  setupSwagger(app);
+
+  // Lesson pictures, videos and subtitles (local folder for now; run `npm run media:link` once).
+  app.use("/media", express.static(path.resolve(env.MEDIA_DIR), { fallthrough: false, maxAge: "7d" }));
+
+  // Test checkout page that stands in for Paymob (PAYMENT_PROVIDER=mock; never in production).
+  if (env.PAYMENT_PROVIDER === "mock" && env.NODE_ENV !== "production") app.use("/dev", devCheckoutRouter);
 
   app.use("/api/v1", router);
 
