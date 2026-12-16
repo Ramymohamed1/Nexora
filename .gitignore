@@ -155,3 +155,7 @@ generated/
 .claude/skills/
 .windsurf/skills/
 skills-lock.json
+# Local lesson media (symlinks made by npm run media:link)
+/media/
+# Local test tokens (npm run dev:tokens > dev-tokens.local.txt)
+dev-tokens.local.txt
