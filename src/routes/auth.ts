@@ -1,0 +1,169 @@
+import { randomUUID } from "crypto";
+import { Router } from "express";
+import { z } from "zod";
+import { calculateAge, isAgeAllowed } from "../lib/age";
+import { createAppError } from "../lib/errors";
+import { signAccessToken } from "../lib/jwt";
+import { generateLinkCode, hashLinkCode } from "../lib/link-code";
+import { sendLinkCode } from "../lib/link-code-sender";
+import { hashPassword, isPasswordTooLong } from "../lib/password";
+import { prisma } from "../lib/prisma";
+import { generateRefreshToken, hashRefreshToken, REFRESH_TTL_MS } from "../lib/refresh-token";
+import { sendResponse } from "../lib/response";
+import { getValid, validate } from "../middlewares/validate";
+
+export const authRouter = Router();
+
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
+
+const username = z.string().trim().toLowerCase().min(3).max(50);
+const email = z.string().trim().toLowerCase().pipe(z.email().max(255));
+const password = z
+  .string()
+  .min(8)
+  .max(72)
+  .refine((p) => !isPasswordTooLong(p), "Password must be at most 72 bytes");
+const displayName = z.string().trim().min(1).max(100);
+const language = z.enum(["ar", "en"]).default("ar");
+
+const studentBody = z.strictObject({
+  role: z.literal("student"),
+  username,
+  password,
+  display_name: displayName,
+  birth_date: z.iso.date(),
+  parent_email: email,
+  preferred_language: language,
+});
+
+const parentBody = z.strictObject({
+  role: z.literal("parent"),
+  username,
+  email,
+  password,
+  display_name: displayName,
+  phone: z.string().trim().max(30).optional(),
+  preferred_language: language,
+});
+
+const registerSchemas = { body: z.discriminatedUnion("role", [studentBody, parentBody]) };
+
+const userSelect = {
+  id: true,
+  username: true,
+  email: true,
+  role: true,
+  account_status: true,
+  preferred_language: true,
+  activation_deadline: true,
+  created_at: true,
+} as const;
+
+async function assertAvailable(name: string, mail?: string) {
+  const byName = await prisma.users.findFirst({
+    where: { username: { equals: name, mode: "insensitive" } },
+    select: { id: true },
+  });
+  if (byName) throw createAppError("USERNAME_TAKEN");
+  if (mail) {
+    const byMail = await prisma.users.findFirst({
+      where: { email: { equals: mail, mode: "insensitive" } },
+      select: { id: true },
+    });
+    if (byMail) throw createAppError("EMAIL_TAKEN");
+  }
+}
+
+function isUniqueViolation(e: unknown): boolean {
+  return typeof e === "object" && e !== null && (e as { code?: string }).code === "P2002";
+}
+
+// POST /auth/register  (student or parent)
+authRouter.post("/register", validate(registerSchemas), async (req, res) => {
+  const body = getValid(req, registerSchemas).body;
+  const now = Date.now();
+
+  const refreshToken = generateRefreshToken();
+  const refreshData = {
+    token_hash: hashRefreshToken(refreshToken),
+    family_id: randomUUID(),
+    expires_at: new Date(now + REFRESH_TTL_MS),
+  };
+
+  const passwordHash = await hashPassword(body.password);
+
+  if (body.role === "student") {
+    const age = calculateAge(body.birth_date);
+    if (!isAgeAllowed(age)) throw createAppError("AGE_OUT_OF_RANGE");
+
+    await assertAvailable(body.username);
+
+    const deadline = new Date(now + 7 * DAY);
+    const expiresAt = new Date(Math.min(now + 48 * HOUR, deadline.getTime()));
+    const code = generateLinkCode();
+
+    let user;
+    try {
+      user = await prisma.users.create({
+        data: {
+          username: body.username,
+          password_hash: passwordHash,
+          role: "student",
+          account_status: "pending_parent_link",
+          preferred_language: body.preferred_language,
+          activation_deadline: deadline,
+          refresh_token: { create: refreshData },
+          student_profile: {
+            create: {
+              display_name: body.display_name,
+              birth_date: new Date(`${body.birth_date}T00:00:00Z`),
+              parent_link_code: {
+                create: {
+                  parent_email: body.parent_email,
+                  code_hash: hashLinkCode(code),
+                  expires_at: expiresAt,
+                },
+              },
+            },
+          },
+        },
+        select: userSelect,
+      });
+    } catch (e) {
+      if (isUniqueViolation(e)) await assertAvailable(body.username);
+      throw e;
+    }
+
+    await sendLinkCode(body.parent_email, code); // الكود مش بيرجع للطالب أبداً
+
+    const accessToken = signAccessToken({ sub: String(user.id), role: "student", scope: "link_only" });
+    return sendResponse(res, { status: 201, data: { accessToken, refreshToken, scope: "link_only", user } });
+  }
+
+  // parent
+  await assertAvailable(body.username, body.email);
+
+  let user;
+  try {
+    user = await prisma.users.create({
+      data: {
+        username: body.username,
+        email: body.email,
+        password_hash: passwordHash,
+        role: "parent",
+        account_status: "active",
+        preferred_language: body.preferred_language,
+        refresh_token: { create: refreshData },
+        parent_profile: { create: { display_name: body.display_name, phone: body.phone } },
+      },
+      select: userSelect,
+    });
+  } catch (e) {
+    if (isUniqueViolation(e)) await assertAvailable(body.username, body.email);
+    throw e;
+  }
+
+  const accessToken = signAccessToken({ sub: String(user.id), role: "parent", scope: "full" });
+  return sendResponse(res, { status: 201, data: { accessToken, refreshToken, scope: "full", user } });
+});

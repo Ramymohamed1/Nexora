@@ -6,6 +6,7 @@ import { curriculumRouter } from "./curriculum";
 import { paymentsRouter } from "./payments";
 import { privacyRouter } from "./privacy";
 import { subscriptionsRouter } from "./subscriptions";
+import { authRouter } from "./auth";
 
 export const apiRouter = Router();
 
@@ -19,3 +20,4 @@ apiRouter.use("/admin", adminRouter);
 apiRouter.use("/subscriptions", subscriptionsRouter);
 apiRouter.use("/payments", paymentsRouter);
 apiRouter.use("/privacy", privacyRouter);
+apiRouter.use("/auth", authRouter);
