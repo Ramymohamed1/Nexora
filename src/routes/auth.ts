@@ -209,3 +209,67 @@ authRouter.post("/login", validate(loginSchemas), async (req, res) => {
   const { password_hash: _omit, ...safeUser } = user;
   return sendResponse(res, { data: { accessToken, refreshToken, scope, user: safeUser } });
 });
+const refreshSchemas = {
+  body: z.strictObject({ refreshToken: z.string().min(1).max(512) }),
+};
+
+async function revokeFamily(familyId: string) {
+  await prisma.refresh_token.updateMany({
+    where: { family_id: familyId, revoked_at: null },
+    data: { revoked_at: new Date() },
+  });
+}
+
+// POST /auth/refresh  (rotation + كشف إعادة الاستخدام)
+authRouter.post("/refresh", validate(refreshSchemas), async (req, res) => {
+  const { refreshToken } = getValid(req, refreshSchemas).body;
+
+  const old = await prisma.refresh_token.findUnique({
+    where: { token_hash: hashRefreshToken(refreshToken) },
+  });
+  if (!old) throw createAppError("UNAUTHORIZED", "Invalid refresh token");
+
+  // توكن اتلغى قبل كده وجه تاني = إعادة استخدام، فنلغي العيلة كلها
+  if (old.revoked_at) {
+    await revokeFamily(old.family_id);
+    throw createAppError("UNAUTHORIZED", "Invalid refresh token");
+  }
+  if (old.expires_at.getTime() <= Date.now()) {
+    throw createAppError("UNAUTHORIZED", "Refresh token expired");
+  }
+
+  const user = await prisma.users.findUnique({ where: { id: old.user_id }, select: userSelect });
+  if (!user) throw createAppError("UNAUTHORIZED", "Invalid refresh token");
+  if (user.account_status === "suspended") throw createAppError("ACCOUNT_SUSPENDED");
+
+  const newRefreshToken = generateRefreshToken();
+  const rotated = await prisma.$transaction(async (tx) => {
+    // لو طلبين جم في نفس اللحظة بنفس التوكن، واحد بس ينجح
+    const claimed = await tx.refresh_token.updateMany({
+      where: { id: old.id, revoked_at: null },
+      data: { revoked_at: new Date() },
+    });
+    if (claimed.count !== 1) return false;
+
+    const created = await tx.refresh_token.create({
+      data: {
+        user_id: user.id,
+        token_hash: hashRefreshToken(newRefreshToken),
+        family_id: old.family_id,
+        expires_at: new Date(Date.now() + REFRESH_TTL_MS),
+      },
+      select: { id: true },
+    });
+    await tx.refresh_token.update({ where: { id: old.id }, data: { replaced_by: created.id } });
+    return true;
+  });
+
+  if (!rotated) {
+    await revokeFamily(old.family_id);
+    throw createAppError("UNAUTHORIZED", "Invalid refresh token");
+  }
+
+  const scope = user.account_status === "pending_parent_link" ? "link_only" : "full";
+  const accessToken = signAccessToken({ sub: String(user.id), role: user.role, scope });
+  return sendResponse(res, { data: { accessToken, refreshToken: newRefreshToken, scope, user } });
+});
