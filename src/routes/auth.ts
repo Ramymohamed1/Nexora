@@ -11,7 +11,7 @@ import { prisma } from "../lib/prisma";
 import { generateRefreshToken, hashRefreshToken, REFRESH_TTL_MS } from "../lib/refresh-token";
 import { sendResponse } from "../lib/response";
 import { getValid, validate } from "../middlewares/validate";
-
+import { requireAuthAllowPending } from "../middlewares/authPending";
 export const authRouter = Router();
 
 const HOUR = 60 * 60 * 1000;
@@ -272,4 +272,41 @@ authRouter.post("/refresh", validate(refreshSchemas), async (req, res) => {
   const scope = user.account_status === "pending_parent_link" ? "link_only" : "full";
   const accessToken = signAccessToken({ sub: String(user.id), role: user.role, scope });
   return sendResponse(res, { data: { accessToken, refreshToken: newRefreshToken, scope, user } });
+});
+// POST /auth/logout  (مسموح للطالب المعلّق)
+authRouter.post("/logout", requireAuthAllowPending, validate(refreshSchemas), async (req, res) => {
+  const { refreshToken } = getValid(req, refreshSchemas).body;
+
+  const token = await prisma.refresh_token.findUnique({
+    where: { token_hash: hashRefreshToken(refreshToken) },
+    select: { user_id: true, family_id: true },
+  });
+
+  // لو التوكن مش موجود أو مش بتاع المستخدم ده، بنرد 200 برضه عشان منكشفش حاجة
+  if (token && token.user_id === req.user!.id) {
+    await revokeFamily(token.family_id);
+  }
+  return sendResponse(res);
+});
+
+// GET /auth/me  (مسموح للطالب المعلّق)
+authRouter.get("/me", requireAuthAllowPending, async (req, res) => {
+  const user = await prisma.users.findUnique({ where: { id: req.user!.id }, select: userSelect });
+  if (!user) throw createAppError("UNAUTHORIZED");
+  return sendResponse(res, { data: user });
+});
+
+// PATCH /auth/me/language  (مسموح للطالب المعلّق)
+const languageSchemas = {
+  body: z.strictObject({ preferred_language: z.enum(["ar", "en"]) }),
+};
+
+authRouter.patch("/me/language", requireAuthAllowPending, validate(languageSchemas), async (req, res) => {
+  const { preferred_language } = getValid(req, languageSchemas).body;
+  const user = await prisma.users.update({
+    where: { id: req.user!.id },
+    data: { preferred_language },
+    select: userSelect,
+  });
+  return sendResponse(res, { data: user });
 });
