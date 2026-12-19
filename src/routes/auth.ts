@@ -6,7 +6,7 @@ import { createAppError } from "../lib/errors";
 import { signAccessToken } from "../lib/jwt";
 import { generateLinkCode, hashLinkCode } from "../lib/link-code";
 import { sendLinkCode } from "../lib/link-code-sender";
-import { hashPassword, isPasswordTooLong } from "../lib/password";
+import { hashPassword, isPasswordTooLong, verifyPassword } from "../lib/password";
 import { prisma } from "../lib/prisma";
 import { generateRefreshToken, hashRefreshToken, REFRESH_TTL_MS } from "../lib/refresh-token";
 import { sendResponse } from "../lib/response";
@@ -166,4 +166,46 @@ authRouter.post("/register", validate(registerSchemas), async (req, res) => {
 
   const accessToken = signAccessToken({ sub: String(user.id), role: "parent", scope: "full" });
   return sendResponse(res, { status: 201, data: { accessToken, refreshToken, scope: "full", user } });
+});
+const loginSchemas = {
+  body: z.strictObject({
+    identifier: z.string().trim().toLowerCase().min(1).max(255),
+    password: z.string().min(1).max(72),
+  }),
+};
+
+// بنحسب hash وهمي مرة واحدة، عشان وقت الرد يفضل متقارب لو اليوزر مش موجود
+const dummyHash = hashPassword("dummy-password-for-timing");
+
+// POST /auth/login
+authRouter.post("/login", validate(loginSchemas), async (req, res) => {
+  const { identifier, password } = getValid(req, loginSchemas).body;
+
+  // الطالب بيدخل بـ username بس. ولي الأمر والأدمن بـ username أو email
+  const user = await prisma.users.findFirst({
+    where: identifier.includes("@")
+      ? { email: { equals: identifier, mode: "insensitive" }, role: { not: "student" } }
+      : { username: { equals: identifier, mode: "insensitive" } },
+    select: { ...userSelect, password_hash: true },
+  });
+
+  const ok = await verifyPassword(password, user?.password_hash ?? (await dummyHash));
+  if (!user || !ok) throw createAppError("INVALID_CREDENTIALS");
+  if (user.account_status === "suspended") throw createAppError("ACCOUNT_SUSPENDED");
+
+  const scope = user.account_status === "pending_parent_link" ? "link_only" : "full";
+
+  const refreshToken = generateRefreshToken();
+  await prisma.refresh_token.create({
+    data: {
+      user_id: user.id,
+      token_hash: hashRefreshToken(refreshToken),
+      family_id: randomUUID(),
+      expires_at: new Date(Date.now() + REFRESH_TTL_MS),
+    },
+  });
+
+  const accessToken = signAccessToken({ sub: String(user.id), role: user.role, scope });
+  const { password_hash: _omit, ...safeUser } = user;
+  return sendResponse(res, { data: { accessToken, refreshToken, scope, user: safeUser } });
 });
