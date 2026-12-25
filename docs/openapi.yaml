@@ -8354,6 +8354,16 @@ paths:
                 success: false
                 message: Resource not found
                 code: NOT_FOUND
+        '409':
+          description: Change would break the published lesson or strand a published skill
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Change would break the published lesson or strand a published skill
+                code: VALIDATION_ERROR
     delete:
       tags:
         - Admin
@@ -8575,6 +8585,16 @@ paths:
                 success: false
                 message: Resource not found
                 code: NOT_FOUND
+        '409':
+          description: Unpublishing would strand a published skill
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Unpublishing would strand a published skill
+                code: VALIDATION_ERROR
   /admin/activities:
     get:
       tags:
@@ -8897,6 +8917,16 @@ paths:
                 success: false
                 message: Resource not found
                 code: NOT_FOUND
+        '409':
+          description: Change would break a published lesson or strand a published skill
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Change would break a published lesson or strand a published skill
+                code: VALIDATION_ERROR
     delete:
       tags:
         - Admin

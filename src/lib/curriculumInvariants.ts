@@ -32,7 +32,10 @@ export async function assertPublishedLessonValid(db: Prisma.TransactionClient, l
   const lesson = await db.lesson.findUnique({ where: { id: lessonId }, select: { is_published: true } });
   if (!lesson?.is_published) return;
   const problems = await lessonPublishProblems(db, lessonId);
-  if (problems.length) throw createAppError("LESSON_NOT_PUBLISHABLE", undefined, { details: problems });
+  // Breaking already-published content conflicts with current state (409),
+  // unlike a failed publish attempt, which is a business-rule violation (422).
+  if (problems.length)
+    throw createAppError("LESSON_NOT_PUBLISHABLE", "Change would break a published lesson", { status: 409, details: problems });
 }
 
 export async function skillProblems(db: Prisma.TransactionClient, skillId: number) {

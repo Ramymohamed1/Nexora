@@ -140,7 +140,7 @@ test("delete dependency counts include learner-data relations", { skip: !enabled
   await prisma.misconception.create({ data: { skill_id: ids.skill, code: `M${suffix}`, description_ar: "x", description_en: "x" } });
   await prisma.learning_gap.create({ data: { student_id: ids.student, skill_id: ids.skill, gap_severity: "high" } });
   await prisma.challenge_attempt.create({ data: { student_id: ids.student, skill_id: ids.skill } });
-  await prisma.recommendation.create({ data: { student_id: ids.student, skill_id: ids.skill, type: "review" } });
+  await prisma.recommendation.create({ data: { student_id: ids.student, skill_id: ids.skill, type: "prerequisite_review" } });
   const res = await req("DELETE", `/admin/skills/${ids.skill}`, adminToken);
   assert.equal(res.status, 409);
   const fields = res.json.error.details.map((d: any) => d.field);
