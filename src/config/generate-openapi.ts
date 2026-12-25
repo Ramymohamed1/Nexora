@@ -349,6 +349,8 @@ const schemas: Record<string, SchemaObj> = {
   // ---------- Curriculum ----------
   Domain: obj({ id: INT_ID, code: str({ maxLength: 50, example: 'HW' }), ...bilingReq('title'), order_index: int() }),
   Competency: obj({ id: INT_ID, domain_id: INT_ID, ...bilingReq('title'), order_index: int() }),
+  AdminDomain: obj({ id: INT_ID, code: str({ maxLength: 50 }), ...bilingReq('title'), order_index: int(), competency_count: int({ minimum: 0 }), lesson_count: int({ minimum: 0 }) }),
+  AdminCompetency: obj({ id: INT_ID, domain_id: INT_ID, ...bilingReq('title'), order_index: int(), skill_count: int({ minimum: 0 }) }),
   SkillPrerequisite: obj({
     skill_id: INT_ID,
     prerequisite_skill_id: INT_ID,
@@ -1258,6 +1260,8 @@ add('/admin/users/{userId}', 'patch', ADM, 'Update a user\'s role or account sta
   resp: ok(ref('User')),
 });
 
+add('/admin/domains', 'get', ADM, 'List domains with competency/lesson counts', { roles: A, page: true, resp: okPage(ref('AdminDomain')) });
+add('/admin/competencies', 'get', ADM, 'List competencies with skill counts', { roles: A, params: [queryParam('domainId', INT_ID)], page: true, resp: okPage(ref('AdminCompetency')) });
 add('/admin/domains', 'post', ADM, 'Create a domain', { roles: A, success: '201', body: ref('UpsertDomainRequest'), resp: ok(ref('Domain')), errors: { '409': 'Duplicate code' } });
 add('/admin/domains/{domainId}', 'patch', ADM, 'Update a domain', { roles: A, params: [pathParam('domainId')], body: ref('UpsertDomainRequest'), resp: ok(ref('Domain')) });
 add('/admin/competencies', 'post', ADM, 'Create a competency', { roles: A, success: '201', body: ref('UpsertCompetencyRequest'), resp: ok(ref('Competency')) });

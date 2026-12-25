@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "feature/**", "fix/**"]
   pull_request:
 
 jobs:
@@ -34,6 +34,8 @@ jobs:
     env:
       DATABASE_URL: postgresql://nexora:nexora_dev@localhost:5432/nexora_dev?schema=public
       REDIS_URL: redis://localhost:6379
+      JWT_ACCESS_SECRET: ci-integration-secret-32-characters!!
+      TEST_DATABASE_URL: postgresql://nexora:nexora_dev@localhost:5432/nexora_dev?schema=public
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -42,7 +44,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run db:generate
-      - run: npm test
+      - run: npm run typecheck
       - run: npm run db:deploy
+      - run: npm test
       - run: npm run db:check
       - run: npm run openapi

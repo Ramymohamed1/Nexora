@@ -31,6 +31,9 @@ activitiesRouter.get("/", student, validate(listQuery), async (req, res) => {
   }
   const where = {
     is_published: true,
+    skills: { is_published: true },
+    // A published activity inside an unpublished lesson is not student-visible.
+    AND: [{ OR: [{ lesson_id: null }, { lesson: { is_published: true } }] }],
     ...(q.lessonId ? { lesson_id: q.lessonId } : {}),
     ...(q.skillId ? { skill_id: q.skillId } : {}),
     ...(q.questionSet ? { question_set: q.questionSet } : {}),
@@ -48,7 +51,7 @@ const params = { params: z.object({ activityId: idParam }) };
 activitiesRouter.get("/:activityId", student, validate(params), async (req, res) => {
   const { activityId } = getValid(req, params).params;
   const row = await prisma.activities.findFirst({
-    where: { id: activityId, is_published: true },
+    where: { id: activityId, is_published: true, skills: { is_published: true }, OR: [{ lesson_id: null }, { lesson: { is_published: true } }] },
     select: { ...activitySelect, lesson: { select: { is_premium: true } } },
   });
   if (!row) throw createAppError("NOT_FOUND", "Activity not found");

@@ -14,7 +14,8 @@
     "media:link": "tsx scripts/link-media.ts",
     "dev:tokens": "tsx scripts/dev-tokens.ts",
     "db:check": "tsx scripts/db-check.ts",
-    "test": "tsx --test tests/*.test.ts"
+    "test": "tsx --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit"
   },
   "repository": {
     "type": "git",
