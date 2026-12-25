@@ -13,7 +13,8 @@
     "db:seed:demo": "tsx prisma/seed-demo.ts",
     "media:link": "tsx scripts/link-media.ts",
     "dev:tokens": "tsx scripts/dev-tokens.ts",
-    "db:check": "tsx scripts/db-check.ts"
+    "db:check": "tsx scripts/db-check.ts",
+    "test": "tsx --test tests/*.test.ts"
   },
   "repository": {
     "type": "git",
