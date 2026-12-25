@@ -8,7 +8,7 @@ import { paginationQuery, toPageMeta, toSkipTake } from "../../lib/pagination";
 import { prisma } from "../../lib/prisma";
 import { sendResponse } from "../../lib/response";
 import { findCycle, layers } from "../../lib/prerequisiteGraph";
-import { curriculumTransaction } from "../../lib/curriculumTx";
+import { curriculumTransaction } from "../../lib/curriculumTransaction";
 import { assertPublishedLessonValid, assertPublishedSkillValid, assertSkillsOfLessonValid, lessonPublishProblems, skillProblems } from "../../lib/curriculumInvariants";
 import { idParam } from "../../lib/schema";
 import { lessonDetailSelect, lessonSelect, num, prereqSelect, skillSelect, toLesson, withPrerequisites } from "../../lib/serialize";
