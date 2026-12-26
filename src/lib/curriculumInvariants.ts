@@ -77,6 +77,13 @@ export async function assertPublishedSkillValid(db: Prisma.TransactionClient, sk
 }
 
 export async function assertSkillsOfLessonValid(db: Prisma.TransactionClient, lessonId: number) {
-  const mapped = await db.lesson_skill.findMany({ where: { lesson_id: lessonId }, select: { skill_id: true } });
-  for (const m of mapped) await assertPublishedSkillValid(db, m.skill_id);
+  // A lesson also teaches the skills of its activities, mapped or not:
+  // unpublishing it can strand a published skill whose only published
+  // content is an activity inside this lesson.
+  const [mapped, activitySkills] = await Promise.all([
+    db.lesson_skill.findMany({ where: { lesson_id: lessonId }, select: { skill_id: true } }),
+    db.activities.findMany({ where: { lesson_id: lessonId }, select: { skill_id: true }, distinct: ["skill_id"] }),
+  ]);
+  const skillIds = new Set([...mapped.map((m) => m.skill_id), ...activitySkills.map((a) => a.skill_id)]);
+  for (const skillId of skillIds) await assertPublishedSkillValid(db, skillId);
 }

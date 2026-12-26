@@ -13,3 +13,26 @@ export async function curriculumTransaction<T>(fn: (tx: Prisma.TransactionClient
     return fn(tx);
   });
 }
+
+const LOCKABLE_TABLES = {
+  domains: "domains",
+  competencies: "competencies",
+  skills: "skills",
+  lesson: "lesson",
+  activities: "activities",
+  misconception: "misconception",
+} as const;
+
+/**
+ * Locks the row a delete is about to count dependencies for. Child inserts
+ * (learner data included, which the advisory lock does not cover) take a
+ * shared lock on the referenced row, so holding FOR UPDATE before counting
+ * means nothing can attach between the counts and the delete.
+ */
+export async function lockCurriculumRow(
+  tx: Prisma.TransactionClient,
+  table: keyof typeof LOCKABLE_TABLES,
+  id: number,
+): Promise<void> {
+  await tx.$queryRawUnsafe(`SELECT id FROM ${LOCKABLE_TABLES[table]} WHERE id = $1 FOR UPDATE`, id);
+}

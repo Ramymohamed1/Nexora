@@ -7,7 +7,7 @@ import { createAppError } from "../../lib/errors";
 import { paginationQuery, toPageMeta, toSkipTake } from "../../lib/pagination";
 import { prisma } from "../../lib/prisma";
 import { activityPublishProblems } from "../../lib/publishRules";
-import { curriculumTransaction } from "../../lib/curriculumTransaction";
+import { curriculumTransaction, lockCurriculumRow } from "../../lib/curriculumTransaction";
 import { assertPublishedLessonValid, assertPublishedSkillValid } from "../../lib/curriculumInvariants";
 import { sendResponse } from "../../lib/response";
 import { idParam } from "../../lib/schema";
@@ -165,6 +165,7 @@ adminActivitiesRouter.delete("/activities/:activityId", validate(activityParams)
   await curriculumTransaction(async (tx) => {
     const activity = await tx.activities.findUnique({ where: { id: activityId }, select: { id: true, lesson_id: true, skill_id: true, question_set: true } });
     if (!activity) throw createAppError("NOT_FOUND", "Activity not found");
+    await lockCurriculumRow(tx, "activities", activityId);
     const counts = {
       attempts: await tx.attempts.count({ where: { activity_id: activityId } }),
       recommendation: await tx.recommendation.count({ where: { activity_id: activityId } }),
@@ -285,6 +286,7 @@ adminActivitiesRouter.delete("/misconceptions/:misconceptionId", validate(miscon
   await curriculumTransaction(async (tx) => {
     const row = await tx.misconception.findUnique({ where: { id: misconceptionId }, select: { code: true } });
     if (!row) throw createAppError("NOT_FOUND", "Misconception not found");
+    await lockCurriculumRow(tx, "misconception", misconceptionId);
     const counts = {
       attempt_misconception: await tx.attempt_misconception.count({ where: { misconception_id: misconceptionId } }),
       learning_gap: await tx.learning_gap.count({ where: { misconception_id: misconceptionId } }),

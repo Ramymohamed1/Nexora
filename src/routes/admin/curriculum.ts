@@ -8,7 +8,7 @@ import { paginationQuery, toPageMeta, toSkipTake } from "../../lib/pagination";
 import { prisma } from "../../lib/prisma";
 import { sendResponse } from "../../lib/response";
 import { findCycle, layers } from "../../lib/prerequisiteGraph";
-import { curriculumTransaction } from "../../lib/curriculumTransaction";
+import { curriculumTransaction, lockCurriculumRow } from "../../lib/curriculumTransaction";
 import { assertPublishedLessonValid, assertPublishedSkillValid, assertSkillsOfLessonValid, lessonPublishProblems, skillProblems } from "../../lib/curriculumInvariants";
 import { idParam } from "../../lib/schema";
 import { lessonDetailSelect, lessonSelect, num, prereqSelect, skillSelect, toLesson, withPrerequisites } from "../../lib/serialize";
@@ -78,7 +78,7 @@ adminCurriculumRouter.delete("/domains/:domainId", validate(domainParams), async
   await curriculumTransaction(async (tx) => {
     // Lock the row first: every child insert takes a shared lock on it, so nothing can attach between
     // the counts and the delete, and the counts stay inside the same transaction as the delete.
-    await tx.$queryRaw`SELECT id FROM domains WHERE id = ${domainId} FOR UPDATE`;
+    await lockCurriculumRow(tx, "domains", domainId);
     const [competencies, skills, lessons, achievements] = await Promise.all([
       tx.competencies.count({ where: { domain_id: domainId } }),
       tx.skills.count({ where: { competencies: { domain_id: domainId } } }),
@@ -164,7 +164,7 @@ adminCurriculumRouter.delete("/competencies/:competencyId", validate(competencyP
   const competency = await prisma.competencies.findUnique({ where: { id: competencyId }, select: { id: true, title_en: true } });
   if (!competency) throw createAppError("NOT_FOUND", "Competency not found");
   await curriculumTransaction(async (tx) => {
-    await tx.$queryRaw`SELECT id FROM competencies WHERE id = ${competencyId} FOR UPDATE`;
+    await lockCurriculumRow(tx, "competencies", competencyId);
     const skills = await tx.skills.count({ where: { competency_id: competencyId } });
     if (skills > 0) {
       throw createAppError("VALIDATION_ERROR", "Competency is in use", {
@@ -324,6 +324,7 @@ adminCurriculumRouter.delete("/skills/:skillId", validate(skillParams), async (r
   await curriculumTransaction(async (tx) => {
     const skill = await tx.skills.findUnique({ where: { id: skillId }, select: { id: true, code: true } });
     if (!skill) throw createAppError("NOT_FOUND", "Skill not found");
+    await lockCurriculumRow(tx, "skills", skillId);
     const counts = {
       activities: await tx.activities.count({ where: { skill_id: skillId } }),
       lessons: await tx.lesson_skill.count({ where: { skill_id: skillId } }),
@@ -489,9 +490,11 @@ adminCurriculumRouter.patch("/lessons/:lessonId", validate(updateLesson), async 
       if (skills.length) await tx.lesson_skill.createMany({ data: skills.map((x) => ({ lesson_id: params.lessonId, ...x })) });
     }
     await assertPublishedLessonValid(tx, params.lessonId);
-    // Unpublishing/remapping must not leave a published skill with nothing teaching it.
+    // Unpublishing/remapping must not leave a published skill with nothing teaching it,
+    // including skills taught only by this lesson's activities (assertSkillsOfLessonValid).
     const affected = new Set([...before.map((x) => x.skill_id), ...(skills?.map((x) => x.skill_id) ?? [])]);
     for (const skillId of affected) await assertPublishedSkillValid(tx, skillId);
+    await assertSkillsOfLessonValid(tx, params.lessonId);
     await audit(tx, req, "lesson.update", { type: "lesson", id: params.lessonId }, body);
   });
   sendResponse(res, { data: await adminLesson(params.lessonId) });
@@ -503,6 +506,7 @@ adminCurriculumRouter.delete("/lessons/:lessonId", validate(lessonParams), async
   await curriculumTransaction(async (tx) => {
     const lesson = await tx.lesson.findUnique({ where: { id: lessonId }, select: { code: true } });
     if (!lesson) throw createAppError("NOT_FOUND", "Lesson not found");
+    await lockCurriculumRow(tx, "lesson", lessonId);
     const counts = {
       lesson_progress: await tx.lesson_progress.count({ where: { lesson_id: lessonId } }),
       attempts: await tx.attempts.count({ where: { activities: { lesson_id: lessonId } } }),

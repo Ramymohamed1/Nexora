@@ -113,9 +113,23 @@ test("CRUD + pagination/counts + publish flow + graph/cycle + visibility", { ski
   assert.equal(list.json.data.length, 0);
 
   assert.equal((await req("POST", `/admin/lessons/${ids.lesson}/publish`, adminToken)).status, 200);
-  assert.equal((await req("GET", `/activities/${ids.quiz}`, studentToken)).status, 404); // skill still unpublished
+  // Lesson-bound activities are governed by the lesson: visible even while
+  // their skill is still a draft, in detail and list alike.
+  assert.equal((await req("GET", `/activities/${ids.quiz}`, studentToken)).status, 200);
+  const visible = await req("GET", `/activities?lessonId=${ids.lesson}`, studentToken);
+  assert.ok(visible.json.data.some((a: any) => a.id === ids.quiz));
   assert.equal((await req("PATCH", `/admin/skills/${ids.skill}`, adminToken, { is_published: true })).status, 200);
   assert.equal((await req("GET", `/activities/${ids.quiz}`, studentToken)).status, 200);
+
+  // Standalone activities keep the skill filter: hidden while skill2 is a draft.
+  const standalone = await req("POST", "/admin/activities", adminToken, {
+    lesson_id: null, skill_id: ids.skill2, type: "single_choice", question_set: "diagnostic",
+    is_published: true, payload_json: quizPayload,
+  });
+  assert.equal(standalone.status, 201);
+  assert.equal((await req("GET", `/activities/${standalone.json.data.id}`, studentToken)).status, 404);
+  assert.equal((await req("PATCH", `/admin/skills/${ids.skill2}`, adminToken, { is_published: true })).status, 200);
+  assert.equal((await req("GET", `/activities/${standalone.json.data.id}`, studentToken)).status, 200);
 
   // Unpublishing the only quiz would break the published lesson.
   assert.equal((await req("PATCH", `/admin/activities/${ids.quiz}`, adminToken, { is_published: false })).status, 409);
@@ -134,6 +148,45 @@ test("CRUD + pagination/counts + publish flow + graph/cycle + visibility", { ski
   const graph = await req("GET", "/admin/skills/graph", adminToken);
   assert.equal(graph.status, 200);
   assert.ok(graph.json.data.edges.some((e: any) => e.skill_id === ids.skill2));
+});
+
+test("unpublishing a lesson cannot strand a skill taught only by its activities", { skip: !enabled }, async () => {
+  const skill = await req("POST", "/admin/skills", adminToken, { competency_id: ids.comp, code: `U${suffix}`, title_ar: "x", title_en: "Unmapped" });
+  const skillId = skill.json.data.id;
+  // No lesson_skill mapping at all: the skill is taught only by activities.
+  const lesson = await req("POST", "/admin/lessons", adminToken, {
+    domain_id: ids.domain, unit: "U2", code: `M${suffix}`, title_ar: "درس", title_en: "Unmapped lesson", content_en: "Content",
+  });
+  const lessonId = lesson.json.data.id;
+  for (const [type, question_set, payload_json] of [
+    ["single_choice", "quiz", quizPayload],
+    ["practical_task", "activity", { instructions_en: "Do it", success_criteria_en: "Done" }],
+  ] as const) {
+    const a = await req("POST", "/admin/activities", adminToken, { lesson_id: lessonId, skill_id: skillId, type, question_set, is_published: true, payload_json });
+    assert.equal(a.status, 201);
+  }
+  assert.equal((await req("POST", `/admin/lessons/${lessonId}/publish`, adminToken)).status, 200);
+  assert.equal((await req("PATCH", `/admin/skills/${skillId}`, adminToken, { is_published: true })).status, 200);
+  // Both unpublish paths must refuse: the published skill would be stranded.
+  assert.equal((await req("POST", `/admin/lessons/${lessonId}/unpublish`, adminToken)).status, 409);
+  assert.equal((await req("PATCH", `/admin/lessons/${lessonId}`, adminToken, { is_published: false })).status, 409);
+});
+
+test("delete racing a learner-data insert never destroys the inserted row", { skip: !enabled }, async () => {
+  const skill = await req("POST", "/admin/skills", adminToken, { competency_id: ids.comp, code: `R${suffix}`, title_ar: "x", title_en: "Race" });
+  const skillId = skill.json.data.id;
+  const [del, insert] = await Promise.allSettled([
+    req("DELETE", `/admin/skills/${skillId}`, adminToken),
+    prisma.recommendation.create({ data: { student_id: ids.student, skill_id: skillId, type: "prerequisite_review" } }),
+  ]);
+  const deleted = del.status === "fulfilled" && del.value.status === 204;
+  // Either the insert wins and the delete is refused (409), or the delete
+  // wins and the insert fails on the foreign key. Never both succeeding.
+  assert.ok(!(deleted && insert.status === "fulfilled"));
+  if (insert.status === "fulfilled") {
+    assert.equal(del.status === "fulfilled" && del.value.status, 409);
+    assert.ok(await prisma.recommendation.findUnique({ where: { id: insert.value.id } }));
+  }
 });
 
 test("delete dependency counts include learner-data relations", { skip: !enabled }, async () => {
