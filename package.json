@@ -13,7 +13,10 @@
     "db:seed:demo": "tsx prisma/seed-demo.ts",
     "media:link": "tsx scripts/link-media.ts",
     "dev:tokens": "tsx scripts/dev-tokens.ts",
-    "db:check": "tsx scripts/db-check.ts"
+    "db:check": "tsx scripts/db-check.ts",
+    "jobs:daily": "tsx scripts/parent-jobs.ts daily",
+    "jobs:weekly": "tsx scripts/parent-jobs.ts weekly",
+    "jobs:monthly": "tsx scripts/parent-jobs.ts monthly"
   },
   "repository": {
     "type": "git",

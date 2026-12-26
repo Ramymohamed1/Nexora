@@ -643,6 +643,141 @@ const schemas: Record<string, SchemaObj> = {
     details_json: nullable(ANY_OBJ),
     created_at: TS,
   }),
+  // ----- Parent portal extras (notifications, settings, reports, certificates, billing, premium requests) -----
+  NotificationType: enumType('lesson_completed', 'quiz_result', 'badge_earned', 'certificate_earned', 'inactivity', 'focus_reminder', 'weekly_report', 'monthly_report', 'payment_received', 'payment_failed', 'child_linked', 'premium_request'),
+  Notification: obj({
+    id: BIG_ID,
+    student_id: nullable({ ...INT_ID, description: 'The child the notification is about (null for account-wide ones).' }),
+    type: ref('NotificationType'),
+    ...bilingReq('title'),
+    ...bilingOpt('body'),
+    data: nullable({ ...ANY_OBJ, description: 'Ids the app needs to open the right screen, e.g. { certificate_id }, { subscription_id }, { premium_request_id, lesson_id }, { student_id, month }.' }),
+    read_at: nullable(TS),
+    created_at: TS,
+  }),
+  NotificationPage: obj({
+    success: { type: 'boolean', const: true },
+    data: arr(ref('Notification')),
+    meta: obj({ page: int(), limit: int(), total: int(), unread: int({ description: 'Unread notifications of the parent (all children), for the bell badge.' }) }),
+  }),
+  ReadAllNotificationsRequest: obj({ student_id: INT_ID }, [], 'Empty body = mark every notification read; student_id = only that child\'s.'),
+  ParentSettings: obj({
+    notify_lesson_completed: bool({ description: 'Notifications: when the child finishes a lesson' }),
+    notify_quiz_results: bool({ description: 'Notifications: quiz scores' }),
+    notify_achievements: bool({ description: 'Notifications: badges and certificates' }),
+    notify_inactivity: bool({ description: 'Notifications: the child has not learned for 3 days' }),
+    notify_focus_reminders: bool({ description: 'Notifications: when a child may benefit from support' }),
+    weekly_report_email: bool({ description: 'One email every Sunday' }),
+    show_recent_activity: bool({ description: 'Privacy & Safety: show the recent-activity list on the child pages (weekly-summary returns recent_activity = null when off)' }),
+    approve_new_links: bool({ description: 'Privacy & Safety: "Approve account linking". Stored only; every link already needs the parent\'s approval.' }),
+  }, undefined, 'A parent who never saved settings gets all true.'),
+  UpdateParentSettingsRequest: obj({
+    notify_lesson_completed: bool(), notify_quiz_results: bool(), notify_achievements: bool(), notify_inactivity: bool(),
+    notify_focus_reminders: bool(), weekly_report_email: bool(), show_recent_activity: bool(), approve_new_links: bool(),
+  }, [], 'Send only the switches that changed (at least one). Unknown keys are rejected.'),
+  EarnedBadge: obj({ code: str(), ...bilingReq('title'), awarded_at: TS }),
+  ActivityItem: obj({
+    type: enumType('lesson_completed', 'lesson_started', 'badge_earned', 'certificate_earned'),
+    at: TS,
+    ...bilingReq('title'),
+    lesson_id: INT_ID,
+    certificate_id: INT_ID,
+  }, ['type', 'at', 'title_ar', 'title_en']),
+  PeriodStats: obj({
+    learning_time_sec: int({ description: 'Sum of attempts.time_spent_sec (measured by the server) in the period' }),
+    active_days: int({ description: 'Days with at least one attempt (Egypt time)' }),
+    lessons_finished: int(),
+    quizzes_taken: int({ description: 'Lessons whose quiz the child answered in the period' }),
+    quizzes_passed: int({ description: 'Of those, lessons with best_quiz_score >= 70' }),
+    badges_earned: arr(ref('EarnedBadge')),
+    certificates_earned: int(),
+  }),
+  WeeklySummary: {
+    allOf: [ref('PeriodStats'), obj({
+      week_start: { ...DATE, description: 'Saturday (Egypt time)' },
+      week_end: { ...DATE, description: 'Friday' },
+      days: arr(obj({ date: DATE, minutes: int() })),
+      previous_week_time_sec: int(),
+      change_pct: nullable(int({ description: '+18 means 18% more than last week; null when last week was 0' })),
+      recent_activity: nullable(arr(ref('ActivityItem'))),
+    })],
+  },
+  SkillMasteryItem: obj({ skill_id: INT_ID, code: str(), ...bilingReq('title'), mastery_pct: int({ minimum: 0, maximum: 100 }), mastery_band: str() }),
+  MonthlyReportMonth: obj({ month: str({ pattern: '^\\d{4}-(0[1-9]|1[0-2])$', example: '2027-01' }), is_partial: bool({ description: 'true for the current month (not over yet)' }) }),
+  MonthlyReport: {
+    allOf: [ref('PeriodStats'), obj({
+      student: obj({ id: INT_ID, display_name: str(), xp_points: int() }),
+      month: str({ example: '2027-01' }),
+      is_partial: bool(),
+      skills_mastery: arr(ref('SkillMasteryItem')),
+      went_well: arr(ref('SkillMasteryItem')),
+      needs_practice: arr(ref('SkillMasteryItem')),
+      try_at_home: nullable(obj({ text_en: nullable(str()), text_ar: nullable(str()) })),
+    })],
+    description: 'Data for the "Monthly progress report" page. The PDF is printed by the website from this page (browser print / save as PDF), so Arabic is shaped correctly.',
+  },
+  Certificate: obj({
+    id: INT_ID,
+    serial: str({ example: 'NX-C-000042', description: 'Number printed on the certificate' }),
+    student_id: INT_ID,
+    domain_id: INT_ID,
+    unit: str({ example: '1.1' }),
+    title_en: str({ example: 'Devices and Components' }),
+    title_ar: nullable(str()),
+    issued_at: TS,
+  }, undefined, 'Issued automatically once every published lesson of the unit is completed.'),
+  CertificateDetail: obj({
+    id: INT_ID, serial: str(), unit: str(), title_en: str(), title_ar: nullable(str()), issued_at: TS,
+    student: obj({ id: INT_ID, display_name: str() }),
+    domain: obj({ id: INT_ID, code: str(), ...bilingReq('title') }),
+  }, undefined, 'Everything the certificate page needs. "Download" = print that page to PDF in the browser.'),
+  BillingItem: obj({
+    id: BIG_ID,
+    date: TS,
+    ...bilingReq('description'),
+    plan: ref('SubscriptionPlan'),
+    student: obj({ id: INT_ID, display_name: str() }),
+    subscription_id: INT_ID,
+    amount_cents: nullable(int({ example: 149000 })),
+    currency: nullable(str({ example: 'EGP' })),
+    status: enumType('paid', 'failed', 'review'),
+    method: nullable(str({ description: 'card, wallet, ... as reported by Paymob' })),
+    is_renewal: bool(),
+    receipt_available: bool(),
+  }, undefined, 'One payment attempt recorded from the payment provider webhook (payment_event). review = paid amount did not match the plan price (support checks it).'),
+  Receipt: obj({
+    receipt_no: str({ example: 'NXR-000012' }),
+    payment_id: BIG_ID,
+    paid_at: TS,
+    payer: obj({ name: str(), email: nullable(str()) }),
+    student: obj({ id: INT_ID, display_name: str() }),
+    plan: ref('SubscriptionPlan'),
+    ...bilingReq('description'),
+    amount_cents: nullable(int()),
+    currency: nullable(str()),
+    method: nullable(str()),
+    provider: str(),
+    payment_reference: nullable(str({ description: 'Provider transaction id' })),
+    order_reference: nullable(str()),
+    subscription_status: ref('SubscriptionStatus'),
+    renews_at: nullable(TS),
+  }, undefined, 'Successful payments only. The website prints it to PDF ("Download receipt").'),
+  PremiumRequestStatus: enumType('pending', 'accepted', 'dismissed'),
+  PremiumRequest: obj({
+    id: INT_ID,
+    student_id: INT_ID,
+    lesson_id: nullable(INT_ID),
+    status: ref('PremiumRequestStatus'),
+    created_at: TS,
+    responded_at: nullable(TS),
+    student_profile: obj({ display_name: str() }),
+    lesson: nullable(obj({ unit: str(), ...bilingReq('title') })),
+  }, undefined, 'accepted = a payment for this child succeeded (set by the webhook); dismissed = the parent tapped "Not now".'),
+  CreatePremiumRequest: obj({ lesson_id: INT_ID }, [], 'lesson_id = the locked lesson the child tried to open (optional).'),
+  PremiumRequestCreated: obj({
+    id: INT_ID, student_id: INT_ID, lesson_id: nullable(INT_ID), status: ref('PremiumRequestStatus'), created_at: TS, responded_at: nullable(TS),
+    already_requested: bool({ description: 'true = a request was already waiting; parents are not notified again' }),
+  }),
 };
 
 // ---------------------------------------------------------------------
@@ -1242,6 +1377,71 @@ add('/privacy/deletion-requests', 'get', 'Subscriptions & Privacy', 'List the pa
   resp: ok(arr(ref('DeletionRequest'))),
 });
 
+// ===== Parent portal extras =====
+const NT = 'Notifications';
+add('/notifications', 'get', NT, 'List the parent\'s notifications', {
+  roles: P,
+  params: [queryParam('studentId', INT_ID, 'Only this child\'s notifications (the tabs on the Notifications page)'), queryParam('unread', enumType('true', 'false'), 'true = unread only')],
+  page: true,
+  resp: ref('NotificationPage'),
+  description: 'Newest first. meta.unread is the unread count for the bell. Notifications are created by the server when something happens (payment, premium request, certificate, ...) and by the scheduled jobs (inactivity, weekly report, monthly report). Types the parent switched off in /parent/settings are not created at all.',
+});
+add('/notifications/read-all', 'post', NT, 'Mark all notifications as read', { roles: P, body: ref('ReadAllNotificationsRequest'), resp: ok(obj({ marked: int() })) });
+add('/notifications/{notificationId}/read', 'post', NT, 'Mark one notification as read', {
+  roles: P, params: [pathParam('notificationId', BIG_ID)], resp: ok(ref('Notification')),
+});
+add('/parent/settings', 'get', 'Parent', 'Get notification and privacy settings', { roles: P, resp: ok(ref('ParentSettings')) });
+add('/parent/settings', 'patch', 'Parent', 'Update notification and privacy settings', {
+  roles: P, body: ref('UpdateParentSettingsRequest'), resp: ok(ref('ParentSettings')),
+});
+add('/parent/students/{studentId}/weekly-summary', 'get', 'Parent', 'Weekly summary of a linked child (dashboard cards and chart)', {
+  roles: P,
+  params: [pathParam('studentId'), queryParam('date', DATE, 'Any day of the wanted week (default today). Weeks run Saturday to Friday, Egypt time.')],
+  resp: ok(ref('WeeklySummary')),
+  errors: linkedErr,
+});
+add('/parent/students/{studentId}/reports', 'get', 'Parent', 'List the months that have a monthly report', {
+  roles: P, params: [pathParam('studentId')], resp: ok(arr(ref('MonthlyReportMonth'))), errors: linkedErr,
+  description: 'From the month the link started to the current month, newest first.',
+});
+add('/parent/students/{studentId}/reports/{month}', 'get', 'Parent', 'Monthly progress report of a linked child', {
+  roles: P,
+  params: [pathParam('studentId'), pathParam('month', str({ pattern: '^\\d{4}-(0[1-9]|1[0-2])$', example: '2027-01' }), 'Month as YYYY-MM')],
+  resp: ok(ref('MonthlyReport')),
+  errors: { ...linkedErr, '400': 'VALIDATION_ERROR (bad month or a month that has not started)' },
+});
+add('/parent/students/{studentId}/certificates', 'get', 'Parent', 'Certificates of a linked child', {
+  roles: P, params: [pathParam('studentId')], resp: ok(arr(ref('Certificate'))), errors: linkedErr,
+});
+add('/certificates/{certificateId}', 'get', 'Achievements', 'Get one certificate (for the certificate page and PDF)', {
+  roles: ['student', 'parent'], params: [pathParam('certificateId')], resp: ok(ref('CertificateDetail')),
+  description: 'Student: own certificates only. Parent: certificates of actively linked children. Anything else answers 404.',
+});
+add('/student/certificates', 'get', 'Student', 'List my certificates', { roles: S, resp: ok(arr(ref('Certificate'))) });
+add('/parent/payments', 'get', 'Subscriptions & Privacy', 'Billing history (payments this parent made)', {
+  roles: P, params: [queryParam('studentId', INT_ID, 'Only payments for this child')], page: true, resp: okPage(ref('BillingItem')),
+});
+add('/parent/payments/{paymentId}/receipt', 'get', 'Subscriptions & Privacy', 'Receipt of a successful payment', {
+  roles: P, params: [pathParam('paymentId', BIG_ID)], resp: ok(ref('Receipt')),
+  description: 'Only for payments made by this parent that succeeded; others answer 404.',
+});
+add('/student/premium-requests', 'post', 'Student', 'Ask my parents for Premium', {
+  roles: S,
+  success: '201',
+  body: ref('CreatePremiumRequest'),
+  resp: ok(ref('PremiumRequestCreated')),
+  description: 'Shown when the child opens a locked Premium lesson. Every linked parent gets a premium_request notification. If a request is already waiting, the same request is returned with already_requested = true (200) and nobody is notified again. After a parent taps "Not now", the child can ask again after 24 hours. The request becomes accepted automatically when a payment for this child succeeds.',
+  errors: { '404': 'Lesson not found', '409': 'SUBSCRIPTION_ALREADY_ACTIVE', '429': 'RATE_LIMITED (a parent answered less than 24 hours ago)' },
+});
+add('/parent/premium-requests', 'get', 'Parent', 'Premium requests from linked children', {
+  roles: P, params: [queryParam('status', enumType('pending', 'accepted', 'dismissed', 'all'), 'Default pending')], resp: ok(arr(ref('PremiumRequest'))),
+});
+add('/parent/premium-requests/{requestId}/dismiss', 'post', 'Parent', 'Answer "Not now" to a premium request', {
+  roles: P, params: [pathParam('requestId')], resp: ok(ref('PremiumRequest')),
+  errors: { '409': 'The request is already accepted or dismissed' },
+  description: 'To accept, the parent simply subscribes (POST /subscriptions); the request is closed by the payment webhook.',
+});
+
 // ===== Admin =====
 const ADM = 'Admin';
 add('/admin/users', 'get', ADM, 'List users', {
@@ -1387,6 +1587,7 @@ const spec = {
     { name: 'Recommendations', description: 'Adaptive recommendations' },
     { name: 'Curriculum', description: 'Domains, competencies, skills and lessons' },
     { name: 'Parent', description: 'Parent profile and linked-student views' },
+    { name: 'Notifications', description: 'Parent notification centre' },
     { name: 'Subscriptions & Privacy', description: 'Subscriptions and deletion requests' },
     { name: 'Payments', description: 'Payment provider webhook' },
     { name: 'Admin', description: 'Content, user and audit management' },

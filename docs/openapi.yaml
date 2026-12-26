@@ -40,6 +40,8 @@ tags:
     description: Domains, competencies, skills and lessons
   - name: Parent
     description: Parent profile and linked-student views
+  - name: Notifications
+    description: Parent notification centre
   - name: Subscriptions & Privacy
     description: Subscriptions and deletion requests
   - name: Payments
@@ -2259,6 +2261,810 @@ components:
         - target_id
         - details_json
         - created_at
+    NotificationType:
+      type: string
+      enum:
+        - lesson_completed
+        - quiz_result
+        - badge_earned
+        - certificate_earned
+        - inactivity
+        - focus_reminder
+        - weekly_report
+        - monthly_report
+        - payment_received
+        - payment_failed
+        - child_linked
+        - premium_request
+    Notification:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+          minimum: 1
+          example: 101
+        student_id:
+          type:
+            - integer
+            - 'null'
+          format: int32
+          minimum: 1
+          example: 1
+          description: The child the notification is about (null for account-wide ones).
+        type:
+          $ref: '#/components/schemas/NotificationType'
+        title_ar:
+          type: string
+        title_en:
+          type: string
+        body_ar:
+          type:
+            - string
+            - 'null'
+        body_en:
+          type:
+            - string
+            - 'null'
+        data:
+          type:
+            - object
+            - 'null'
+          additionalProperties: true
+          description: Ids the app needs to open the right screen, e.g. { certificate_id }, { subscription_id }, { premium_request_id, lesson_id }, { student_id, month }.
+        read_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+          description: ISO-8601 UTC timestamp
+        created_at:
+          type: string
+          format: date-time
+          description: ISO-8601 UTC timestamp
+      required:
+        - id
+        - student_id
+        - type
+        - title_ar
+        - title_en
+        - body_ar
+        - body_en
+        - data
+        - read_at
+        - created_at
+    NotificationPage:
+      type: object
+      properties:
+        success:
+          type: boolean
+          const: true
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Notification'
+        meta:
+          type: object
+          properties:
+            page:
+              type: integer
+            limit:
+              type: integer
+            total:
+              type: integer
+            unread:
+              type: integer
+              description: Unread notifications of the parent (all children), for the bell badge.
+          required:
+            - page
+            - limit
+            - total
+            - unread
+      required:
+        - success
+        - data
+        - meta
+    ReadAllNotificationsRequest:
+      type: object
+      properties:
+        student_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+      description: Empty body = mark every notification read; student_id = only that child's.
+    ParentSettings:
+      type: object
+      properties:
+        notify_lesson_completed:
+          type: boolean
+          description: 'Notifications: when the child finishes a lesson'
+        notify_quiz_results:
+          type: boolean
+          description: 'Notifications: quiz scores'
+        notify_achievements:
+          type: boolean
+          description: 'Notifications: badges and certificates'
+        notify_inactivity:
+          type: boolean
+          description: 'Notifications: the child has not learned for 3 days'
+        notify_focus_reminders:
+          type: boolean
+          description: 'Notifications: when a child may benefit from support'
+        weekly_report_email:
+          type: boolean
+          description: One email every Sunday
+        show_recent_activity:
+          type: boolean
+          description: 'Privacy & Safety: show the recent-activity list on the child pages (weekly-summary returns recent_activity = null when off)'
+        approve_new_links:
+          type: boolean
+          description: 'Privacy & Safety: "Approve account linking". Stored only; every link already needs the parent''s approval.'
+      required:
+        - notify_lesson_completed
+        - notify_quiz_results
+        - notify_achievements
+        - notify_inactivity
+        - notify_focus_reminders
+        - weekly_report_email
+        - show_recent_activity
+        - approve_new_links
+      description: A parent who never saved settings gets all true.
+    UpdateParentSettingsRequest:
+      type: object
+      properties:
+        notify_lesson_completed:
+          type: boolean
+        notify_quiz_results:
+          type: boolean
+        notify_achievements:
+          type: boolean
+        notify_inactivity:
+          type: boolean
+        notify_focus_reminders:
+          type: boolean
+        weekly_report_email:
+          type: boolean
+        show_recent_activity:
+          type: boolean
+        approve_new_links:
+          type: boolean
+      description: Send only the switches that changed (at least one). Unknown keys are rejected.
+    EarnedBadge:
+      type: object
+      properties:
+        code:
+          type: string
+        title_ar:
+          type: string
+        title_en:
+          type: string
+        awarded_at:
+          type: string
+          format: date-time
+          description: ISO-8601 UTC timestamp
+      required:
+        - code
+        - title_ar
+        - title_en
+        - awarded_at
+    ActivityItem:
+      type: object
+      properties:
+        type:
+          type: string
+          enum:
+            - lesson_completed
+            - lesson_started
+            - badge_earned
+            - certificate_earned
+        at:
+          type: string
+          format: date-time
+          description: ISO-8601 UTC timestamp
+        title_ar:
+          type: string
+        title_en:
+          type: string
+        lesson_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        certificate_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+      required:
+        - type
+        - at
+        - title_ar
+        - title_en
+    PeriodStats:
+      type: object
+      properties:
+        learning_time_sec:
+          type: integer
+          description: Sum of attempts.time_spent_sec (measured by the server) in the period
+        active_days:
+          type: integer
+          description: Days with at least one attempt (Egypt time)
+        lessons_finished:
+          type: integer
+        quizzes_taken:
+          type: integer
+          description: Lessons whose quiz the child answered in the period
+        quizzes_passed:
+          type: integer
+          description: Of those, lessons with best_quiz_score >= 70
+        badges_earned:
+          type: array
+          items:
+            $ref: '#/components/schemas/EarnedBadge'
+        certificates_earned:
+          type: integer
+      required:
+        - learning_time_sec
+        - active_days
+        - lessons_finished
+        - quizzes_taken
+        - quizzes_passed
+        - badges_earned
+        - certificates_earned
+    WeeklySummary:
+      allOf:
+        - $ref: '#/components/schemas/PeriodStats'
+        - type: object
+          properties:
+            week_start:
+              type: string
+              format: date
+              description: Saturday (Egypt time)
+            week_end:
+              type: string
+              format: date
+              description: Friday
+            days:
+              type: array
+              items:
+                type: object
+                properties:
+                  date:
+                    type: string
+                    format: date
+                    description: YYYY-MM-DD
+                  minutes:
+                    type: integer
+                required:
+                  - date
+                  - minutes
+            previous_week_time_sec:
+              type: integer
+            change_pct:
+              type:
+                - integer
+                - 'null'
+              description: +18 means 18% more than last week; null when last week was 0
+            recent_activity:
+              type:
+                - array
+                - 'null'
+              items:
+                $ref: '#/components/schemas/ActivityItem'
+          required:
+            - week_start
+            - week_end
+            - days
+            - previous_week_time_sec
+            - change_pct
+            - recent_activity
+    SkillMasteryItem:
+      type: object
+      properties:
+        skill_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        code:
+          type: string
+        title_ar:
+          type: string
+        title_en:
+          type: string
+        mastery_pct:
+          type: integer
+          minimum: 0
+          maximum: 100
+        mastery_band:
+          type: string
+      required:
+        - skill_id
+        - code
+        - title_ar
+        - title_en
+        - mastery_pct
+        - mastery_band
+    MonthlyReportMonth:
+      type: object
+      properties:
+        month:
+          type: string
+          pattern: ^\d{4}-(0[1-9]|1[0-2])$
+          example: 2027-01
+        is_partial:
+          type: boolean
+          description: true for the current month (not over yet)
+      required:
+        - month
+        - is_partial
+    MonthlyReport:
+      allOf:
+        - $ref: '#/components/schemas/PeriodStats'
+        - type: object
+          properties:
+            student:
+              type: object
+              properties:
+                id:
+                  type: integer
+                  format: int32
+                  minimum: 1
+                  example: 1
+                display_name:
+                  type: string
+                xp_points:
+                  type: integer
+              required:
+                - id
+                - display_name
+                - xp_points
+            month:
+              type: string
+              example: 2027-01
+            is_partial:
+              type: boolean
+            skills_mastery:
+              type: array
+              items:
+                $ref: '#/components/schemas/SkillMasteryItem'
+            went_well:
+              type: array
+              items:
+                $ref: '#/components/schemas/SkillMasteryItem'
+            needs_practice:
+              type: array
+              items:
+                $ref: '#/components/schemas/SkillMasteryItem'
+            try_at_home:
+              type:
+                - object
+                - 'null'
+              properties:
+                text_en:
+                  type:
+                    - string
+                    - 'null'
+                text_ar:
+                  type:
+                    - string
+                    - 'null'
+              required:
+                - text_en
+                - text_ar
+          required:
+            - student
+            - month
+            - is_partial
+            - skills_mastery
+            - went_well
+            - needs_practice
+            - try_at_home
+      description: Data for the "Monthly progress report" page. The PDF is printed by the website from this page (browser print / save as PDF), so Arabic is shaped correctly.
+    Certificate:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        serial:
+          type: string
+          example: NX-C-000042
+          description: Number printed on the certificate
+        student_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        domain_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        unit:
+          type: string
+          example: '1.1'
+        title_en:
+          type: string
+          example: Devices and Components
+        title_ar:
+          type:
+            - string
+            - 'null'
+        issued_at:
+          type: string
+          format: date-time
+          description: ISO-8601 UTC timestamp
+      required:
+        - id
+        - serial
+        - student_id
+        - domain_id
+        - unit
+        - title_en
+        - title_ar
+        - issued_at
+      description: Issued automatically once every published lesson of the unit is completed.
+    CertificateDetail:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        serial:
+          type: string
+        unit:
+          type: string
+        title_en:
+          type: string
+        title_ar:
+          type:
+            - string
+            - 'null'
+        issued_at:
+          type: string
+          format: date-time
+          description: ISO-8601 UTC timestamp
+        student:
+          type: object
+          properties:
+            id:
+              type: integer
+              format: int32
+              minimum: 1
+              example: 1
+            display_name:
+              type: string
+          required:
+            - id
+            - display_name
+        domain:
+          type: object
+          properties:
+            id:
+              type: integer
+              format: int32
+              minimum: 1
+              example: 1
+            code:
+              type: string
+            title_ar:
+              type: string
+            title_en:
+              type: string
+          required:
+            - id
+            - code
+            - title_ar
+            - title_en
+      required:
+        - id
+        - serial
+        - unit
+        - title_en
+        - title_ar
+        - issued_at
+        - student
+        - domain
+      description: Everything the certificate page needs. "Download" = print that page to PDF in the browser.
+    BillingItem:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+          minimum: 1
+          example: 101
+        date:
+          type: string
+          format: date-time
+          description: ISO-8601 UTC timestamp
+        description_ar:
+          type: string
+        description_en:
+          type: string
+        plan:
+          $ref: '#/components/schemas/SubscriptionPlan'
+        student:
+          type: object
+          properties:
+            id:
+              type: integer
+              format: int32
+              minimum: 1
+              example: 1
+            display_name:
+              type: string
+          required:
+            - id
+            - display_name
+        subscription_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        amount_cents:
+          type:
+            - integer
+            - 'null'
+          example: 149000
+        currency:
+          type:
+            - string
+            - 'null'
+          example: EGP
+        status:
+          type: string
+          enum:
+            - paid
+            - failed
+            - review
+        method:
+          type:
+            - string
+            - 'null'
+          description: card, wallet, ... as reported by Paymob
+        is_renewal:
+          type: boolean
+        receipt_available:
+          type: boolean
+      required:
+        - id
+        - date
+        - description_ar
+        - description_en
+        - plan
+        - student
+        - subscription_id
+        - amount_cents
+        - currency
+        - status
+        - method
+        - is_renewal
+        - receipt_available
+      description: One payment attempt recorded from the payment provider webhook (payment_event). review = paid amount did not match the plan price (support checks it).
+    Receipt:
+      type: object
+      properties:
+        receipt_no:
+          type: string
+          example: NXR-000012
+        payment_id:
+          type: integer
+          format: int64
+          minimum: 1
+          example: 101
+        paid_at:
+          type: string
+          format: date-time
+          description: ISO-8601 UTC timestamp
+        payer:
+          type: object
+          properties:
+            name:
+              type: string
+            email:
+              type:
+                - string
+                - 'null'
+          required:
+            - name
+            - email
+        student:
+          type: object
+          properties:
+            id:
+              type: integer
+              format: int32
+              minimum: 1
+              example: 1
+            display_name:
+              type: string
+          required:
+            - id
+            - display_name
+        plan:
+          $ref: '#/components/schemas/SubscriptionPlan'
+        description_ar:
+          type: string
+        description_en:
+          type: string
+        amount_cents:
+          type:
+            - integer
+            - 'null'
+        currency:
+          type:
+            - string
+            - 'null'
+        method:
+          type:
+            - string
+            - 'null'
+        provider:
+          type: string
+        payment_reference:
+          type:
+            - string
+            - 'null'
+          description: Provider transaction id
+        order_reference:
+          type:
+            - string
+            - 'null'
+        subscription_status:
+          $ref: '#/components/schemas/SubscriptionStatus'
+        renews_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+          description: ISO-8601 UTC timestamp
+      required:
+        - receipt_no
+        - payment_id
+        - paid_at
+        - payer
+        - student
+        - plan
+        - description_ar
+        - description_en
+        - amount_cents
+        - currency
+        - method
+        - provider
+        - payment_reference
+        - order_reference
+        - subscription_status
+        - renews_at
+      description: Successful payments only. The website prints it to PDF ("Download receipt").
+    PremiumRequestStatus:
+      type: string
+      enum:
+        - pending
+        - accepted
+        - dismissed
+    PremiumRequest:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        student_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        lesson_id:
+          type:
+            - integer
+            - 'null'
+          format: int32
+          minimum: 1
+          example: 1
+        status:
+          $ref: '#/components/schemas/PremiumRequestStatus'
+        created_at:
+          type: string
+          format: date-time
+          description: ISO-8601 UTC timestamp
+        responded_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+          description: ISO-8601 UTC timestamp
+        student_profile:
+          type: object
+          properties:
+            display_name:
+              type: string
+          required:
+            - display_name
+        lesson:
+          type:
+            - object
+            - 'null'
+          properties:
+            unit:
+              type: string
+            title_ar:
+              type: string
+            title_en:
+              type: string
+          required:
+            - unit
+            - title_ar
+            - title_en
+      required:
+        - id
+        - student_id
+        - lesson_id
+        - status
+        - created_at
+        - responded_at
+        - student_profile
+        - lesson
+      description: accepted = a payment for this child succeeded (set by the webhook); dismissed = the parent tapped "Not now".
+    CreatePremiumRequest:
+      type: object
+      properties:
+        lesson_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+      description: lesson_id = the locked lesson the child tried to open (optional).
+    PremiumRequestCreated:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        student_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        lesson_id:
+          type:
+            - integer
+            - 'null'
+          format: int32
+          minimum: 1
+          example: 1
+        status:
+          $ref: '#/components/schemas/PremiumRequestStatus'
+        created_at:
+          type: string
+          format: date-time
+          description: ISO-8601 UTC timestamp
+        responded_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+          description: ISO-8601 UTC timestamp
+        already_requested:
+          type: boolean
+          description: true = a request was already waiting; parents are not notified again
+      required:
+        - id
+        - student_id
+        - lesson_id
+        - status
+        - created_at
+        - responded_at
+        - already_requested
 paths:
   /health:
     get:
@@ -6609,6 +7415,1205 @@ paths:
                 success: false
                 message: Not allowed for this role or account status
                 code: FORBIDDEN
+  /notifications:
+    get:
+      tags:
+        - Notifications
+      summary: List the parent's notifications
+      operationId: getNotifications
+      description: |-
+        Newest first. meta.unread is the unread count for the bell. Notifications are created by the server when something happens (payment, premium request, certificate, ...) and by the scheduled jobs (inactivity, weekly report, monthly report). Types the parent switched off in /parent/settings are not created at all.
+
+        Allowed roles: parent.
+      x-roles:
+        - parent
+      parameters:
+        - name: studentId
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+          description: Only this child's notifications (the tabs on the Notifications page)
+        - name: unread
+          in: query
+          required: false
+          schema:
+            type: string
+            enum:
+              - 'true'
+              - 'false'
+          description: true = unread only
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationPage'
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
+  /notifications/read-all:
+    post:
+      tags:
+        - Notifications
+      summary: Mark all notifications as read
+      operationId: postNotificationsReadAll
+      description: 'Allowed roles: parent.'
+      x-roles:
+        - parent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReadAllNotificationsRequest'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: object
+                    properties:
+                      marked:
+                        type: integer
+                    required:
+                      - marked
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
+  /notifications/{notificationId}/read:
+    post:
+      tags:
+        - Notifications
+      summary: Mark one notification as read
+      operationId: postNotificationsByNotificationIdRead
+      description: 'Allowed roles: parent.'
+      x-roles:
+        - parent
+      parameters:
+        - name: notificationId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+            example: 101
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/Notification'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
+  /parent/settings:
+    get:
+      tags:
+        - Parent
+      summary: Get notification and privacy settings
+      operationId: getParentSettings
+      description: 'Allowed roles: parent.'
+      x-roles:
+        - parent
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/ParentSettings'
+                required:
+                  - success
+                  - data
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
+    patch:
+      tags:
+        - Parent
+      summary: Update notification and privacy settings
+      operationId: patchParentSettings
+      description: 'Allowed roles: parent.'
+      x-roles:
+        - parent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateParentSettingsRequest'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/ParentSettings'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
+  /parent/students/{studentId}/weekly-summary:
+    get:
+      tags:
+        - Parent
+      summary: Weekly summary of a linked child (dashboard cards and chart)
+      operationId: getParentStudentsByStudentIdWeeklySummary
+      description: 'Allowed roles: parent.'
+      x-roles:
+        - parent
+      parameters:
+        - name: studentId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+        - name: date
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date
+            description: YYYY-MM-DD
+          description: Any day of the wanted week (default today). Weeks run Saturday to Friday, Egypt time.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/WeeklySummary'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
+        '403':
+          description: NOT_LINKED (the student is not actively linked to this parent)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: NOT_LINKED (the student is not actively linked to this parent)
+                code: NOT_LINKED
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
+  /parent/students/{studentId}/reports:
+    get:
+      tags:
+        - Parent
+      summary: List the months that have a monthly report
+      operationId: getParentStudentsByStudentIdReports
+      description: |-
+        From the month the link started to the current month, newest first.
+
+        Allowed roles: parent.
+      x-roles:
+        - parent
+      parameters:
+        - name: studentId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MonthlyReportMonth'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
+        '403':
+          description: NOT_LINKED (the student is not actively linked to this parent)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: NOT_LINKED (the student is not actively linked to this parent)
+                code: NOT_LINKED
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
+  /parent/students/{studentId}/reports/{month}:
+    get:
+      tags:
+        - Parent
+      summary: Monthly progress report of a linked child
+      operationId: getParentStudentsByStudentIdReportsByMonth
+      description: 'Allowed roles: parent.'
+      x-roles:
+        - parent
+      parameters:
+        - name: studentId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+        - name: month
+          in: path
+          required: true
+          description: Month as YYYY-MM
+          schema:
+            type: string
+            pattern: ^\d{4}-(0[1-9]|1[0-2])$
+            example: 2027-01
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/MonthlyReport'
+                required:
+                  - success
+                  - data
+        '400':
+          description: VALIDATION_ERROR (bad month or a month that has not started)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: VALIDATION_ERROR (bad month or a month that has not started)
+                code: VALIDATION_ERROR
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
+        '403':
+          description: NOT_LINKED (the student is not actively linked to this parent)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: NOT_LINKED (the student is not actively linked to this parent)
+                code: NOT_LINKED
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
+  /parent/students/{studentId}/certificates:
+    get:
+      tags:
+        - Parent
+      summary: Certificates of a linked child
+      operationId: getParentStudentsByStudentIdCertificates
+      description: 'Allowed roles: parent.'
+      x-roles:
+        - parent
+      parameters:
+        - name: studentId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Certificate'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
+        '403':
+          description: NOT_LINKED (the student is not actively linked to this parent)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: NOT_LINKED (the student is not actively linked to this parent)
+                code: NOT_LINKED
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
+  /certificates/{certificateId}:
+    get:
+      tags:
+        - Achievements
+      summary: Get one certificate (for the certificate page and PDF)
+      operationId: getCertificatesByCertificateId
+      description: |-
+        Student: own certificates only. Parent: certificates of actively linked children. Anything else answers 404.
+
+        Allowed roles: student, parent.
+
+        Students in pending_parent_link status (limited link_only token) receive 403 PARENT_LINK_REQUIRED.
+      x-roles:
+        - student
+        - parent
+      parameters:
+        - name: certificateId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/CertificateDetail'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
+        '403':
+          description: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
+                code: PARENT_LINK_REQUIRED
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
+  /student/certificates:
+    get:
+      tags:
+        - Student
+      summary: List my certificates
+      operationId: getStudentCertificates
+      description: |-
+        Allowed roles: student.
+
+        Students in pending_parent_link status (limited link_only token) receive 403 PARENT_LINK_REQUIRED.
+      x-roles:
+        - student
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Certificate'
+                required:
+                  - success
+                  - data
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
+        '403':
+          description: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
+                code: PARENT_LINK_REQUIRED
+  /parent/payments:
+    get:
+      tags:
+        - Subscriptions & Privacy
+      summary: Billing history (payments this parent made)
+      operationId: getParentPayments
+      description: 'Allowed roles: parent.'
+      x-roles:
+        - parent
+      parameters:
+        - name: studentId
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+          description: Only payments for this child
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/BillingItem'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+                required:
+                  - success
+                  - data
+                  - meta
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
+  /parent/payments/{paymentId}/receipt:
+    get:
+      tags:
+        - Subscriptions & Privacy
+      summary: Receipt of a successful payment
+      operationId: getParentPaymentsByPaymentIdReceipt
+      description: |-
+        Only for payments made by this parent that succeeded; others answer 404.
+
+        Allowed roles: parent.
+      x-roles:
+        - parent
+      parameters:
+        - name: paymentId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+            example: 101
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/Receipt'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
+  /student/premium-requests:
+    post:
+      tags:
+        - Student
+      summary: Ask my parents for Premium
+      operationId: postStudentPremiumRequests
+      description: |-
+        Shown when the child opens a locked Premium lesson. Every linked parent gets a premium_request notification. If a request is already waiting, the same request is returned with already_requested = true (200) and nobody is notified again. After a parent taps "Not now", the child can ask again after 24 hours. The request becomes accepted automatically when a payment for this child succeeds.
+
+        Allowed roles: student.
+
+        Students in pending_parent_link status (limited link_only token) receive 403 PARENT_LINK_REQUIRED.
+      x-roles:
+        - student
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePremiumRequest'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/PremiumRequestCreated'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
+        '403':
+          description: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: PARENT_LINK_REQUIRED (the student has no active parent link yet), or the caller has the wrong role
+                code: PARENT_LINK_REQUIRED
+        '404':
+          description: Lesson not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Lesson not found
+                code: NOT_FOUND
+        '409':
+          description: SUBSCRIPTION_ALREADY_ACTIVE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: SUBSCRIPTION_ALREADY_ACTIVE
+                code: SUBSCRIPTION_ALREADY_ACTIVE
+        '429':
+          description: RATE_LIMITED (a parent answered less than 24 hours ago)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: RATE_LIMITED (a parent answered less than 24 hours ago)
+                code: RATE_LIMITED
+  /parent/premium-requests:
+    get:
+      tags:
+        - Parent
+      summary: Premium requests from linked children
+      operationId: getParentPremiumRequests
+      description: 'Allowed roles: parent.'
+      x-roles:
+        - parent
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum:
+              - pending
+              - accepted
+              - dismissed
+              - all
+          description: Default pending
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PremiumRequest'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
+  /parent/premium-requests/{requestId}/dismiss:
+    post:
+      tags:
+        - Parent
+      summary: Answer "Not now" to a premium request
+      operationId: postParentPremiumRequestsByRequestIdDismiss
+      description: |-
+        To accept, the parent simply subscribes (POST /subscriptions); the request is closed by the payment webhook.
+
+        Allowed roles: parent.
+      x-roles:
+        - parent
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/PremiumRequest'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
+        '409':
+          description: The request is already accepted or dismissed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: The request is already accepted or dismissed
+                code: VALIDATION_ERROR
   /admin/users:
     get:
       tags:

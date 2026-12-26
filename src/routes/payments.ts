@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { Prisma } from "../../generated/prisma/client";
 import { createAppError } from "../lib/errors";
 import { logger } from "../lib/logger";
+import { notifyUser } from "../lib/notify";
 import { hmacSecret } from "../lib/payments";
 import { verifyTransactionHmac } from "../lib/payments/paymob";
 import { addPeriod, CURRENCY, PRICE_CENTS, type Plan } from "../lib/plans";
@@ -46,7 +47,8 @@ paymentsRouter.post("/webhook", async (req, res) => {
   const eventId = `paymob_txn_${tx.id}`;
   const sub = await prisma.subscription.findFirst({
     where: { provider_ref: String(tx.order.id) },
-    select: { id: true, student_id: true, plan: true, status: true, renews_at: true },
+    select: { id: true, student_id: true, parent_id: true, plan: true, status: true, renews_at: true,
+      parent_profile: { select: { user_id: true } }, student_profile: { select: { display_name: true } } },
   });
   if (!sub) {
     // Answer 200 so the provider stops retrying, but keep a trace for support.
@@ -67,6 +69,7 @@ paymentsRouter.post("/webhook", async (req, res) => {
     ...(tx.success && !amountOk ? { error: `amount ${tx.amount_cents} ${tx.currency} does not match the ${plan} price` } : {}),
   };
 
+  let applied = false; // true once Premium was really opened or extended by this event
   try {
     await prisma.$transaction(async (db) => {
       // provider_event_id is UNIQUE: the same message delivered twice is recorded once.
@@ -93,10 +96,19 @@ paymentsRouter.post("/webhook", async (req, res) => {
           return;
         }
         await db.subscription.update({ where: { id: sub.id }, data: { status: "active", renews_at: addPeriod(now, plan), cancelled_at: null } });
+        applied = true;
       } else {
         // Renewal: extend from the current end date (or from now if it already passed).
         const from = sub.renews_at && sub.renews_at > now ? sub.renews_at : now;
         await db.subscription.update({ where: { id: sub.id }, data: { renews_at: addPeriod(from, plan) } });
+        applied = true;
+      }
+      // The child's open "please get me Premium" request is answered by this payment.
+      if (applied) {
+        await db.premium_request.updateMany({
+          where: { student_id: sub.student_id, status: "pending" },
+          data: { status: "accepted", responded_at: now, responded_by: sub.parent_id ?? undefined },
+        });
       }
     });
   } catch (err) {
@@ -104,5 +116,30 @@ paymentsRouter.post("/webhook", async (req, res) => {
     if (code === "P2002") return ok(res); // duplicate delivery
     throw err;
   }
+  await notifyPayer(sub, plan, tx.amount_cents, tx.currency.toUpperCase(), applied ? "payment_received" : tx.success ? null : "payment_failed", eventId);
   ok(res);
 });
+
+/** Tells the parent who paid (notification centre). Called after the payment was recorded; never throws. */
+async function notifyPayer(
+  sub: { id: number; student_id: number; parent_profile: { user_id: number } | null; student_profile: { display_name: string } },
+  plan: Plan, amountCents: number, currency: string, type: "payment_received" | "payment_failed" | null, eventId: string,
+) {
+  if (!type || !sub.parent_profile) return;
+  const name = sub.student_profile.display_name;
+  const amount = `${(amountCents / 100).toLocaleString("en-US")} ${currency}`;
+  const planEn = plan === "annual" ? "yearly" : "monthly";
+  const planAr = plan === "annual" ? "السنوي" : "الشهري";
+  const fresh = await prisma.subscription.findUnique({ where: { id: sub.id }, select: { renews_at: true } });
+  const renews = fresh?.renews_at?.toISOString().slice(0, 10);
+  await notifyUser(sub.parent_profile.user_id, sub.student_id, type,
+    type === "payment_received"
+      ? { title_en: `Payment received: ${amount}`, title_ar: `تم استلام الدفع: ${amount}`,
+          body_en: `Premium (${planEn}) for ${name}${renews ? `, renews on ${renews}` : ""}.`,
+          body_ar: `الاشتراك ${planAr} لـ ${name}${renews ? `، يتجدد في ${renews}` : ""}.`,
+          data: { subscription_id: sub.id }, dedupe_key: eventId }
+      : { title_en: "Payment did not go through", title_ar: "لم يتم الدفع",
+          body_en: `The payment for ${name}'s Premium (${planEn}) failed. You can try again from Subscriptions.`,
+          body_ar: `فشل دفع اشتراك ${name} ${planAr}. يمكنك المحاولة مرة أخرى من صفحة الاشتراكات.`,
+          data: { subscription_id: sub.id }, dedupe_key: eventId });
+}
