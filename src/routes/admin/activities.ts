@@ -6,6 +6,9 @@ import { ActivityDifficulty, ActivityType, QuestionSet } from "../../lib/enums";
 import { createAppError } from "../../lib/errors";
 import { paginationQuery, toPageMeta, toSkipTake } from "../../lib/pagination";
 import { prisma } from "../../lib/prisma";
+import { activityPublishProblems } from "../../lib/publishRules";
+import { curriculumTransaction, lockCurriculumRow } from "../../lib/curriculumTransaction";
+import { assertPublishedLessonValid, assertPublishedSkillValid } from "../../lib/curriculumInvariants";
 import { sendResponse } from "../../lib/response";
 import { idParam } from "../../lib/schema";
 import { activitySelect } from "../../lib/serialize";
@@ -41,6 +44,18 @@ function activityProblems(a: ActivityFields) {
     problems.push({ field: "simulation_template", message: "required when type = simulation" });
   }
   return problems;
+}
+
+/** Publishing is a promise that a student can answer it, so an unanswerable activity is refused. */
+function assertPublishable(a: ActivityFields) {
+  if (a.is_published !== true) return;
+  const problems = activityPublishProblems({
+    type: a.type as string,
+    question_set: a.question_set as string,
+    simulation_template: a.simulation_template ?? null,
+    payload_json: a.payload_json,
+  });
+  if (problems.length) throw createAppError("VALIDATION_ERROR", "Activity is not publishable", { status: 422, details: problems });
 }
 
 const toDb = ({ payload_json, ...rest }: ActivityFields) => ({
@@ -93,8 +108,11 @@ adminActivitiesRouter.post("/activities", validate(createActivity), async (req, 
   const body = getValid(req, createActivity).body;
   const problems = activityProblems(body);
   if (problems.length) throw createAppError("VALIDATION_ERROR", undefined, { status: 422, details: problems });
-  const id = await prisma.$transaction(async (tx) => {
+  assertPublishable(body);
+  const id = await curriculumTransaction(async (tx) => {
     const row = await tx.activities.create({ data: { lesson_id: null, ...toDb(body) } as Prisma.activitiesUncheckedCreateInput, select: { id: true } });
+    await assertPublishedLessonValid(tx, body.lesson_id);
+    await assertPublishedSkillValid(tx, body.skill_id);
     await audit(tx, req, "activity.create", { type: "activity", id: row.id }, { ...body, payload_json: undefined });
     return row.id;
   });
@@ -112,22 +130,27 @@ adminActivitiesRouter.get("/activities/:activityId", validate(activityParams), a
 const updateActivity = { ...activityParams, body: patchOf(activityFields) };
 adminActivitiesRouter.patch("/activities/:activityId", validate(updateActivity), async (req, res) => {
   const { params, body } = getValid(req, updateActivity);
-  const current = await prisma.activities.findUnique({
-    where: { id: params.activityId },
-    select: { lesson_id: true, type: true, question_set: true, simulation_template: true },
-  });
-  if (!current) throw createAppError("NOT_FOUND", "Activity not found");
-  const merged = { ...current, ...body } as ActivityFields;
-  const problems = activityProblems(merged);
-  if (problems.length) throw createAppError("VALIDATION_ERROR", undefined, { status: 422, details: problems });
-  if (body.question_set && ["quiz", "diagnostic", "challenge"].includes(body.question_set)) {
-    const hints = await prisma.activity_hints.count({ where: { activity_id: params.activityId } });
-    if (hints) {
-      throw createAppError("HINTS_NOT_ALLOWED", "Remove the hints first: quiz, diagnostic and challenge questions cannot have hints", { status: 422 });
+  await curriculumTransaction(async (tx) => {
+    const current = await tx.activities.findUnique({
+      where: { id: params.activityId },
+      select: { lesson_id: true, skill_id: true, type: true, question_set: true, simulation_template: true, payload_json: true, is_published: true },
+    });
+    if (!current) throw createAppError("NOT_FOUND", "Activity not found");
+    const merged = { ...current, ...body } as ActivityFields;
+    const problems = activityProblems(merged);
+    if (problems.length) throw createAppError("VALIDATION_ERROR", undefined, { status: 422, details: problems });
+    assertPublishable(merged);
+    if (body.question_set && ["quiz", "diagnostic", "challenge"].includes(body.question_set)) {
+      const hints = await tx.activity_hints.count({ where: { activity_id: params.activityId } });
+      if (hints)
+        throw createAppError("HINTS_NOT_ALLOWED", "Remove the hints first: quiz, diagnostic and challenge questions cannot have hints", { status: 422 });
     }
-  }
-  await prisma.$transaction(async (tx) => {
     await tx.activities.update({ where: { id: params.activityId }, data: toDb(body) as Prisma.activitiesUncheckedUpdateInput });
+    // Moving/unpublishing/breaking an activity must not strand its old or new lesson/skill.
+    await assertPublishedLessonValid(tx, current.lesson_id);
+    await assertPublishedLessonValid(tx, merged.lesson_id);
+    await assertPublishedSkillValid(tx, current.skill_id);
+    await assertPublishedSkillValid(tx, merged.skill_id);
     await audit(tx, req, "activity.update", { type: "activity", id: params.activityId }, {
       ...body,
       payload_json: body.payload_json ? "(changed)" : undefined,
@@ -136,15 +159,24 @@ adminActivitiesRouter.patch("/activities/:activityId", validate(updateActivity),
   sendResponse(res, { data: await adminActivity(params.activityId) });
 });
 
-// DELETE /admin/activities/:activityId  (409 when students already answered it; unpublish instead)
+// DELETE /admin/activities/:activityId (409 with dependency counts)
 adminActivitiesRouter.delete("/activities/:activityId", validate(activityParams), async (req, res) => {
   const { activityId } = getValid(req, activityParams).params;
-  const activity = await prisma.activities.findUnique({ where: { id: activityId }, select: { id: true, lesson_id: true, question_set: true } });
-  if (!activity) throw createAppError("NOT_FOUND", "Activity not found");
-  const attempts = await prisma.attempts.count({ where: { activity_id: activityId } });
-  if (attempts) throw createAppError("VALIDATION_ERROR", "Students already answered this activity; unpublish it instead", { status: 409 });
-  await prisma.$transaction(async (tx) => {
+  await curriculumTransaction(async (tx) => {
+    const activity = await tx.activities.findUnique({ where: { id: activityId }, select: { id: true, lesson_id: true, skill_id: true, question_set: true } });
+    if (!activity) throw createAppError("NOT_FOUND", "Activity not found");
+    await lockCurriculumRow(tx, "activities", activityId);
+    const counts = {
+      attempts: await tx.attempts.count({ where: { activity_id: activityId } }),
+      recommendation: await tx.recommendation.count({ where: { activity_id: activityId } }),
+    };
+    const details = Object.entries(counts).filter(([, n]) => n > 0)
+      .map(([field, n]) => ({ field, message: `${n} ${field} row(s) reference this activity` }));
+    if (details.length)
+      throw createAppError("VALIDATION_ERROR", "Activity is in use; unpublish it instead", { status: 409, details });
     await tx.activities.delete({ where: { id: activityId } });
+    await assertPublishedLessonValid(tx, activity.lesson_id);
+    await assertPublishedSkillValid(tx, activity.skill_id);
     await audit(tx, req, "activity.delete", { type: "activity", id: activityId }, { lesson_id: activity.lesson_id, question_set: activity.question_set });
   });
   res.status(204).end();
@@ -167,7 +199,7 @@ adminActivitiesRouter.put("/activities/:activityId/hints", validate(setHints), a
   if (body.hints.length && ["quiz", "diagnostic", "challenge"].includes(activity.question_set)) {
     throw createAppError("HINTS_NOT_ALLOWED", `Hints are not allowed for ${activity.question_set} questions`, { status: 422 });
   }
-  const data = await prisma.$transaction(async (tx) => {
+  const data = await curriculumTransaction(async (tx) => {
     await tx.activity_hints.deleteMany({ where: { activity_id: params.activityId } });
     if (body.hints.length) await tx.activity_hints.createMany({ data: body.hints.map((h) => ({ activity_id: params.activityId, ...h })) });
     await audit(tx, req, "activity.hints.set", { type: "activity", id: params.activityId }, { count: body.hints.length });
@@ -194,7 +226,7 @@ adminActivitiesRouter.put("/activities/:activityId/misconceptions", validate(set
       details: missing.map((id) => ({ field: "mappings", message: `misconception ${id} does not exist` })),
     });
   }
-  await prisma.$transaction(async (tx) => {
+  await curriculumTransaction(async (tx) => {
     await tx.activity_misconception.deleteMany({ where: { activity_id: params.activityId } });
     if (unique.length) await tx.activity_misconception.createMany({ data: unique.map((m) => ({ activity_id: params.activityId, ...m })) });
     await audit(tx, req, "activity.misconceptions.set", { type: "activity", id: params.activityId }, { mappings: unique });
@@ -227,7 +259,7 @@ adminActivitiesRouter.get("/misconceptions", validate(listMisconceptions), async
 const createMisconception = { body: misconceptionBody };
 adminActivitiesRouter.post("/misconceptions", validate(createMisconception), async (req, res) => {
   const body = getValid(req, createMisconception).body;
-  const data = await prisma.$transaction(async (tx) => {
+  const data = await curriculumTransaction(async (tx) => {
     const row = await tx.misconception.create({ data: body, select: misconceptionSelect });
     await audit(tx, req, "misconception.create", { type: "misconception", id: row.id }, body);
     return row;
@@ -240,7 +272,7 @@ const misconceptionParams = idParams("misconceptionId");
 const updateMisconception = { ...misconceptionParams, body: patchOf(misconceptionBody) };
 adminActivitiesRouter.patch("/misconceptions/:misconceptionId", validate(updateMisconception), async (req, res) => {
   const { params, body } = getValid(req, updateMisconception);
-  const data = await prisma.$transaction(async (tx) => {
+  const data = await curriculumTransaction(async (tx) => {
     const row = await tx.misconception.update({ where: { id: params.misconceptionId }, data: body, select: misconceptionSelect });
     await audit(tx, req, "misconception.update", { type: "misconception", id: row.id }, body);
     return row;
@@ -248,20 +280,22 @@ adminActivitiesRouter.patch("/misconceptions/:misconceptionId", validate(updateM
   sendResponse(res, { data });
 });
 
-// DELETE /admin/misconceptions/:misconceptionId
-// 409 when students' answers or learning gaps point to it (the database would delete or blank them).
+// DELETE /admin/misconceptions/:misconceptionId (409 with dependency counts)
 adminActivitiesRouter.delete("/misconceptions/:misconceptionId", validate(misconceptionParams), async (req, res) => {
   const { misconceptionId } = getValid(req, misconceptionParams).params;
-  const row = await prisma.misconception.findUnique({ where: { id: misconceptionId }, select: { code: true } });
-  if (!row) throw createAppError("NOT_FOUND", "Misconception not found");
-  const [answers, gaps] = await Promise.all([
-    prisma.attempt_misconception.count({ where: { misconception_id: misconceptionId } }),
-    prisma.learning_gap.count({ where: { misconception_id: misconceptionId } }),
-  ]);
-  if (answers + gaps > 0) {
-    throw createAppError("VALIDATION_ERROR", "Students' answers already point to this misconception", { status: 409 });
-  }
-  await prisma.$transaction(async (tx) => {
+  await curriculumTransaction(async (tx) => {
+    const row = await tx.misconception.findUnique({ where: { id: misconceptionId }, select: { code: true } });
+    if (!row) throw createAppError("NOT_FOUND", "Misconception not found");
+    await lockCurriculumRow(tx, "misconception", misconceptionId);
+    const counts = {
+      attempt_misconception: await tx.attempt_misconception.count({ where: { misconception_id: misconceptionId } }),
+      learning_gap: await tx.learning_gap.count({ where: { misconception_id: misconceptionId } }),
+      activity_misconception: await tx.activity_misconception.count({ where: { misconception_id: misconceptionId } }),
+    };
+    const details = Object.entries(counts).filter(([, n]) => n > 0)
+      .map(([field, n]) => ({ field, message: `${n} ${field} row(s) reference this misconception` }));
+    if (details.length)
+      throw createAppError("VALIDATION_ERROR", "Misconception is in use", { status: 409, details });
     await tx.misconception.delete({ where: { id: misconceptionId } });
     await audit(tx, req, "misconception.delete", { type: "misconception", id: misconceptionId }, { code: row.code });
   });

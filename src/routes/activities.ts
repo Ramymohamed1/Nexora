@@ -7,6 +7,7 @@ import { createAppError } from "../lib/errors";
 import { paginationQuery, toPageMeta, toSkipTake } from "../lib/pagination";
 import { prisma } from "../lib/prisma";
 import { sendResponse } from "../lib/response";
+import { studentActivityWhere } from "../lib/studentActivityVisibility";
 import { idParam } from "../lib/schema";
 import { activitySelect } from "../lib/serialize";
 import { requireAuth } from "../middlewares/auth";
@@ -30,11 +31,12 @@ activitiesRouter.get("/", student, validate(listQuery), async (req, res) => {
     if (lesson?.is_premium) throw createAppError("PREMIUM_REQUIRED");
   }
   const where = {
-    is_published: true,
-    ...(q.lessonId ? { lesson_id: q.lessonId } : {}),
-    ...(q.skillId ? { skill_id: q.skillId } : {}),
-    ...(q.questionSet ? { question_set: q.questionSet } : {}),
-    ...(unlocked ? {} : { OR: [{ lesson_id: null }, { lesson: { is_premium: false } }] }),
+    AND: [
+      studentActivityWhere(unlocked),
+      ...(q.lessonId ? [{ lesson_id: q.lessonId }] : []),
+      ...(q.skillId ? [{ skill_id: q.skillId }] : []),
+      ...(q.questionSet ? [{ question_set: q.questionSet }] : []),
+    ],
   };
   const [total, rows] = await Promise.all([
     prisma.activities.count({ where }),
@@ -48,7 +50,7 @@ const params = { params: z.object({ activityId: idParam }) };
 activitiesRouter.get("/:activityId", student, validate(params), async (req, res) => {
   const { activityId } = getValid(req, params).params;
   const row = await prisma.activities.findFirst({
-    where: { id: activityId, is_published: true },
+    where: { AND: [{ id: activityId }, studentActivityWhere(true)] },
     select: { ...activitySelect, lesson: { select: { is_premium: true } } },
   });
   if (!row) throw createAppError("NOT_FOUND", "Activity not found");
