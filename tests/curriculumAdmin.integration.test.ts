@@ -258,6 +258,14 @@ test("hints re-save preserves usage; mappings and attempted activities are guard
   assert.equal((await map(misc.json.data.id, "a")).status, 422);
   assert.equal((await map(misc.json.data.id, "zzz")).status, 422);
   assert.equal((await map(misc.json.data.id, "b")).status, 200);
+  // canonical prefixed seed format accepted and stored (N1)
+  const prefixed = await map(misc.json.data.id, "option:b");
+  assert.equal(prefixed.status, 200);
+  assert.equal(prefixed.json.data[0].trigger_ref, "option:b");
+  // MS2: changing skill/payload so mapping breaks is refused
+  assert.equal((await req("PATCH", `/admin/activities/${pid}`, adminToken, { payload_json: { ...quizPayload, options: quizPayload.options.map((o: any) => ({ ...o, correct: o.id === "b" })) } })).status, 409);
+  // NUL in payload -> 400, not 500 (R6)
+  assert.equal((await req("PATCH", `/admin/activities/${pid}`, adminToken, { simulation_template: "a\u0000b" })).status, 400);
   // misconception in use cannot move skill (WR7)
   assert.equal((await req("PATCH", `/admin/misconceptions/${misc.json.data.id}`, adminToken, { skill_id: ids.skill2 })).status, 409);
   // activity delete: attempted -> 409; clean draft -> 204 (MS5)
@@ -269,4 +277,7 @@ test("hints re-save preserves usage; mappings and attempted activities are guard
   // lesson PATCH publish of incomplete draft -> 422 (WR9)
   const draft = await req("POST", "/admin/lessons", adminToken, { domain_id: ids.domain, unit: "U9", code: `D9${suffix}`, title_ar: "x", title_en: "Draft" });
   assert.equal((await req("PATCH", `/admin/lessons/${draft.json.data.id}`, adminToken, { is_published: true })).status, 422);
+  // misconception delete: in use -> 409, unused -> 204 (MS5)
+  assert.equal((await req("DELETE", `/admin/misconceptions/${misc.json.data.id}`, adminToken)).status, 409);
+  assert.equal((await req("DELETE", `/admin/misconceptions/${miscOther.json.data.id}`, adminToken)).status, 204);
 });

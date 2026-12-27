@@ -49,5 +49,5 @@ export function publicPayload(payload: unknown): Record<string, unknown> | null 
   return strip(top) as Record<string, unknown>;
 }
 
-/** Keys that must never reach the app; used by the tests. */
+/** Keys that must never reach the app. */
 export const ANSWER_KEYS = [...HIDDEN_ANYWHERE, "explanation_ar", "explanation_en", "success_criteria", "scoring"];

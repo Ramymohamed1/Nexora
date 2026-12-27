@@ -509,7 +509,7 @@ adminCurriculumRouter.patch("/lessons/:lessonId", validate(updateLesson), async 
     const affected = new Set([...before.map((x) => x.skill_id), ...(skills?.map((x) => x.skill_id) ?? [])]);
     for (const skillId of affected) await assertPublishedSkillValid(tx, skillId);
     await assertSkillsOfLessonValid(tx, params.lessonId);
-    await audit(tx, req, "lesson.update", { type: "lesson", id: params.lessonId }, body);
+    await audit(tx, req, fields.is_published === true && !exists.is_published ? "lesson.publish" : fields.is_published === false && exists.is_published ? "lesson.unpublish" : "lesson.update", { type: "lesson", id: params.lessonId }, body);
   });
   sendResponse(res, { data: await adminLesson(params.lessonId) });
 });

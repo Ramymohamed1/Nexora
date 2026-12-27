@@ -86,7 +86,8 @@ curriculumRouter.get("/lessons", anyRole, validate(lessonsQuery), async (req, re
     prisma.lesson.findMany({ where, select: lessonSelect, orderBy: [{ domain_id: "asc" }, { order_index: "asc" }, { id: "asc" }], ...toSkipTake(q) }),
     premiumUnlocked(req.user!),
   ]);
-  const data = rows.map((l) => ({ ...toLesson(l), is_locked: l.is_premium && !unlocked }));
+  const publishedSkillIds = new Set((await prisma.skills.findMany({ where: { is_published: true }, select: { id: true } })).map((x) => x.id));
+  const data = rows.map((l) => { const t = toLesson(l) as any; return { ...t, skills: t.skills.filter((x: any) => publishedSkillIds.has(x.skill_id)), is_locked: l.is_premium && !unlocked }; });
   sendResponse(res, { data, meta: toPageMeta(q, total) });
 });
 
@@ -97,5 +98,7 @@ curriculumRouter.get("/lessons/:lessonId", anyRole, validate(lessonParams), asyn
   const row = await prisma.lesson.findFirst({ where: { id: lessonId, is_published: true }, select: lessonDetailSelect });
   if (!row) throw createAppError("NOT_FOUND", "Lesson not found");
   if (row.is_premium && !(await premiumUnlocked(req.user!))) throw createAppError("PREMIUM_REQUIRED");
-  sendResponse(res, { data: { ...toLesson(row), is_locked: false } });
+  const publishedSkillIds = new Set((await prisma.skills.findMany({ where: { is_published: true }, select: { id: true } })).map((x) => x.id));
+  const t = toLesson(row) as any;
+  sendResponse(res, { data: { ...t, skills: t.skills.filter((x: any) => publishedSkillIds.has(x.skill_id)), is_locked: false } });
 });

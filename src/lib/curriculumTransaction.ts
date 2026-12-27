@@ -21,7 +21,7 @@ export async function curriculumTransaction<T>(fn: (tx: Prisma.TransactionClient
     const msg = err instanceof Error ? err.message : "";
     if (/lock timeout|55P03|canceling statement due to lock timeout/i.test(msg)) {
       const { createAppError } = await import("./errors");
-      throw createAppError("VALIDATION_ERROR", "Another curriculum write is in progress; retry", { status: 409, cause: err });
+      throw createAppError("VALIDATION_ERROR", "A conflicting write is in progress; retry", { status: 409, cause: err });
     }
     throw err;
   }
