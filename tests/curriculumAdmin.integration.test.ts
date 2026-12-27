@@ -254,7 +254,8 @@ test("hints re-save preserves usage; mappings and attempted activities are guard
   const misc = await req("POST", "/admin/misconceptions", adminToken, { skill_id: ids.skill, code: `X${suffix}`, description_ar: "x", description_en: "x" });
   const miscOther = await req("POST", "/admin/misconceptions", adminToken, { skill_id: ids.skill2, code: `Y${suffix}`, description_ar: "x", description_en: "x" });
   const map = (mid: number, ref: string) => req("PUT", `/admin/activities/${pid}/misconceptions`, adminToken, { mappings: [{ misconception_id: mid, trigger_ref: ref }] });
-  assert.equal((await map(miscOther.json.data.id, "b")).status, 422);
+  // Cross-skill mapping is legitimate seed design, accepted (N1/N5).
+  assert.equal((await map(miscOther.json.data.id, "b")).status, 200);
   assert.equal((await map(misc.json.data.id, "a")).status, 422);
   assert.equal((await map(misc.json.data.id, "zzz")).status, 422);
   assert.equal((await map(misc.json.data.id, "b")).status, 200);
@@ -266,6 +267,7 @@ test("hints re-save preserves usage; mappings and attempted activities are guard
   assert.equal((await req("PATCH", `/admin/activities/${pid}`, adminToken, { payload_json: { ...quizPayload, options: quizPayload.options.map((o: any) => ({ ...o, correct: o.id === "b" })) } })).status, 409);
   // NUL in payload -> 400, not 500 (R6)
   assert.equal((await req("PATCH", `/admin/activities/${pid}`, adminToken, { simulation_template: "a\u0000b" })).status, 400);
+  assert.equal((await req("PATCH", `/admin/activities/${pid}`, adminToken, { payload_json: { ...quizPayload, stem_en: "a\u0000b" } })).status, 400);
   // misconception in use cannot move skill (WR7)
   assert.equal((await req("PATCH", `/admin/misconceptions/${misc.json.data.id}`, adminToken, { skill_id: ids.skill2 })).status, 409);
   // activity delete: attempted -> 409; clean draft -> 204 (MS5)
@@ -280,4 +282,55 @@ test("hints re-save preserves usage; mappings and attempted activities are guard
   // misconception delete: in use -> 409, unused -> 204 (MS5)
   assert.equal((await req("DELETE", `/admin/misconceptions/${misc.json.data.id}`, adminToken)).status, 409);
   assert.equal((await req("DELETE", `/admin/misconceptions/${miscOther.json.data.id}`, adminToken)).status, 204);
+});
+
+test("learner-data races: hint delete, answer swap, misconception move all block then 409 (MS5)", { skip: !enabled }, async () => {
+  const race = async (insert: (tx: any) => Promise<void>, op: () => Promise<{ status: number }>) => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const tx = prisma.$transaction(async (t: any) => { await insert(t); await gate; });
+    await new Promise((r) => setTimeout(r, 300));
+    let settled = false;
+    const pending = op().then((v) => { settled = true; return v; });
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal(settled, false, "admin write must block on the uncommitted learner insert");
+    release();
+    await tx;
+    assert.equal((await pending).status, 409);
+  };
+  const act = await req("POST", "/admin/activities", adminToken, {
+    lesson_id: ids.lesson, skill_id: ids.skill, type: "single_choice", question_set: "practice", is_published: false, payload_json: quizPayload,
+  });
+  const aid = act.json.data.id;
+  const hints = [{ hint_order: 1, hint_text_ar: "تلميح", hint_text_en: "Hint" }];
+  const hintId = (await req("PUT", `/admin/activities/${aid}/hints`, adminToken, { hints })).json.data[0].id;
+  const attempt = await prisma.attempts.create({ data: { student_id: ids.student, activity_id: aid } });
+  // R1: uncommitted hint-usage insert vs hint removal.
+  await race(
+    async (tx) => { await tx.attempt_hints.create({ data: { attempt_id: attempt.id, hint_id: hintId } }); },
+    () => req("PUT", `/admin/activities/${aid}/hints`, adminToken, { hints: [] }),
+  );
+  assert.equal(await prisma.attempt_hints.count({ where: { hint_id: hintId } }), 1);
+  // R2: uncommitted attempt insert vs answer swap on a fresh activity.
+  const act2 = await req("POST", "/admin/activities", adminToken, {
+    lesson_id: ids.lesson, skill_id: ids.skill, type: "single_choice", question_set: "practice", is_published: false, payload_json: quizPayload,
+  });
+  await race(
+    async (tx) => { await tx.attempts.create({ data: { student_id: ids.student, activity_id: act2.json.data.id } }); },
+    () => req("PATCH", `/admin/activities/${act2.json.data.id}`, adminToken, { skill_id: ids.skill2 }),
+  );
+  // Activity delete racing an attempt insert.
+  const act3 = await req("POST", "/admin/activities", adminToken, {
+    lesson_id: ids.lesson, skill_id: ids.skill, type: "single_choice", question_set: "practice", is_published: false, payload_json: quizPayload,
+  });
+  await race(
+    async (tx) => { await tx.attempts.create({ data: { student_id: ids.student, activity_id: act3.json.data.id } }); },
+    () => req("DELETE", `/admin/activities/${act3.json.data.id}`, adminToken),
+  );
+  // R4: uncommitted learning-gap insert vs misconception skill move.
+  const misc = await req("POST", "/admin/misconceptions", adminToken, { skill_id: ids.skill, code: `R4${suffix}`, description_ar: "x", description_en: "x" });
+  await race(
+    async (tx) => { await tx.learning_gap.create({ data: { student_id: ids.student, skill_id: ids.skill, misconception_id: misc.json.data.id, gap_severity: "high" } }); },
+    () => req("PATCH", `/admin/misconceptions/${misc.json.data.id}`, adminToken, { skill_id: ids.skill2 }),
+  );
 });

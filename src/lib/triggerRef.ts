@@ -37,6 +37,15 @@ export function normaliseTriggerRef(ref: string, payload: unknown): { ref?: stri
   const m = /^([a-z_]+):(.+)$/.exec(ref);
   const kind = m?.[1];
   const id = m ? m[2] : ref;
+  // Seed remediation activities carry a bare `targets` ref: the payload's
+  // targets_misconception names the misconception the whole activity targets.
+  const targetsCode = (payload as any)?.targets_misconception;
+  if (ref === "targets" || kind === "targets") {
+    if (typeof targetsCode === "string" && targetsCode && (ref === "targets" || id === targetsCode))
+      return { ref: "targets" };
+    if (ref === "targets" && Array.isArray((payload as any)?.targets)) return { ref: "targets" };
+    return { problem: `trigger_ref ${ref} does not match this activity's targets_misconception` };
+  }
   if (kind === "option" || (!kind && (wrongOptions.has(id) || correctOptions.has(id)))) {
     if (correctOptions.has(id)) return { problem: `trigger_ref ${ref} is the correct answer` };
     if (wrongOptions.has(id)) return { ref: `option:${id}` };

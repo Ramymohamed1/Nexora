@@ -19,6 +19,15 @@ import { normaliseTriggerRef } from "../../lib/triggerRef";
 
 export const adminActivitiesRouter = Router();
 
+/** Deep NUL scan: JSON.stringify escapes NUL, so a substring check never fires. */
+function hasNul(v: unknown): boolean {
+  if (typeof v === "string") return v.includes("\u0000");
+  if (Array.isArray(v)) return v.some(hasNul);
+  if (v && typeof v === "object")
+    return Object.entries(v as Record<string, unknown>).some(([k, val]) => k.includes("\u0000") || hasNul(val));
+  return false;
+}
+
 /* ───────────────────────── Activities (full payload, with the answer key) ───────────────────────── */
 
 const activityFields = z.object({
@@ -32,7 +41,7 @@ const activityFields = z.object({
   title_ar: text(200).nullable().optional(),
   title_en: text(200).nullable().optional(),
   is_published: z.boolean().optional(),
-  payload_json: z.record(z.string(), z.unknown()).refine((v) => !JSON.stringify(v).includes("\u0000"), { message: "must not contain NUL characters" }).optional(),
+  payload_json: z.record(z.string(), z.unknown()).refine((v) => !hasNul(v), { message: "must not contain NUL characters" }).optional(),
 });
 type ActivityFields = Partial<z.output<typeof activityFields>>;
 
@@ -166,9 +175,9 @@ adminActivitiesRouter.patch("/activities/:activityId", validate(updateActivity),
         where: { activity_id: params.activityId },
         select: { trigger_ref: true, misconception: { select: { id: true, skill_id: true } } },
       });
+      // Cross-skill mappings are legitimate seed design (an earlier skill's
+      // misconception resurfaces later); only the trigger must still resolve.
       const details = mappings.flatMap((m) => [
-        ...(m.misconception.skill_id !== merged.skill_id
-          ? [{ field: "mappings", message: `misconception ${m.misconception.id} belongs to another skill; remove the mapping first` }] : []),
         ...(normaliseTriggerRef(m.trigger_ref, merged.payload_json).problem
           ? [{ field: "mappings", message: `${normaliseTriggerRef(m.trigger_ref, merged.payload_json).problem}; remove the mapping first` }] : []),
       ]);
@@ -279,8 +288,8 @@ adminActivitiesRouter.put("/activities/:activityId/misconceptions", validate(set
     for (const id of ids) {
       const row = found.find((f) => f.id === id);
       if (!row) details.push({ field: "mappings", message: `misconception ${id} does not exist` });
-      else if (row.skill_id !== activity.skill_id)
-        details.push({ field: "mappings", message: `misconception ${id} belongs to another skill` });
+      // No same-skill rule: 21 seed mappings deliberately target a
+      // misconception owned by another (earlier) skill.
     }
     // trigger_ref canonical form is prefixed (option:/action:, as in the seed
     // data); bare ids are accepted and normalised.
