@@ -49,3 +49,4 @@ jobs:
       - run: npm test
       - run: npm run db:check
       - run: npm run openapi
+      - run: git diff --exit-code docs/openapi.yaml
