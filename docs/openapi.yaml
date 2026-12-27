@@ -4161,6 +4161,11 @@ paths:
           required: false
           schema:
             $ref: '#/components/schemas/QuestionSet'
+        - name: published
+          in: query
+          required: false
+          schema:
+            type: boolean
         - name: page
           in: query
           required: false
@@ -7130,6 +7135,80 @@ paths:
                 message: Not allowed for this role or account status
                 code: FORBIDDEN
   /admin/domains/{domainId}:
+    get:
+      tags:
+        - Admin
+      summary: Get a domain with counts
+      operationId: getAdminDomainsByDomainId
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      parameters:
+        - name: domainId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/AdminDomain'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
     patch:
       tags:
         - Admin
@@ -7285,6 +7364,80 @@ paths:
                 message: Domain is in use
                 code: VALIDATION_ERROR
   /admin/competencies/{competencyId}:
+    get:
+      tags:
+        - Admin
+      summary: Get a competency with skill count
+      operationId: getAdminCompetenciesByCompetencyId
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      parameters:
+        - name: competencyId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/AdminCompetency'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
     patch:
       tags:
         - Admin
@@ -7598,6 +7751,16 @@ paths:
                 success: false
                 message: Duplicate code
                 code: VALIDATION_ERROR
+        '422':
+          description: A new skill cannot be created published
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: A new skill cannot be created published
+                code: VALIDATION_ERROR
   /admin/skills/{skillId}:
     get:
       tags:
@@ -7753,6 +7916,26 @@ paths:
                 success: false
                 message: Resource not found
                 code: NOT_FOUND
+        '409':
+          description: Published skills require this skill
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Published skills require this skill
+                code: VALIDATION_ERROR
+        '422':
+          description: Skill is not publishable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Skill is not publishable
+                code: VALIDATION_ERROR
     delete:
       tags:
         - Admin
@@ -8030,6 +8213,16 @@ paths:
                 success: false
                 message: Resource not found
                 code: NOT_FOUND
+        '409':
+          description: Change would strand a published skill
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Change would strand a published skill
+                code: VALIDATION_ERROR
         '422':
           description: PREREQUISITE_CYCLE
           content:
@@ -8199,6 +8392,16 @@ paths:
                 success: false
                 message: Duplicate code
                 code: VALIDATION_ERROR
+        '422':
+          description: 'LESSON_NOT_PUBLISHABLE: create unpublished first'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: 'LESSON_NOT_PUBLISHABLE: create unpublished first'
+                code: LESSON_NOT_PUBLISHABLE
   /admin/lessons/{lessonId}:
     get:
       tags:
@@ -8364,6 +8567,16 @@ paths:
                 success: false
                 message: Change would break the published lesson or strand a published skill
                 code: VALIDATION_ERROR
+        '422':
+          description: LESSON_NOT_PUBLISHABLE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: LESSON_NOT_PUBLISHABLE
+                code: LESSON_NOT_PUBLISHABLE
     delete:
       tags:
         - Admin
@@ -8425,6 +8638,16 @@ paths:
                 success: false
                 message: Resource not found
                 code: NOT_FOUND
+        '409':
+          description: Lesson is in use
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Lesson is in use
+                code: VALIDATION_ERROR
   /admin/lessons/{lessonId}/publish:
     post:
       tags:
@@ -8918,14 +9141,24 @@ paths:
                 message: Resource not found
                 code: NOT_FOUND
         '409':
-          description: Change would break a published lesson or strand a published skill
+          description: Change would break a published lesson, strand a published skill, or change an attempted activity
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Change would break a published lesson or strand a published skill
+                message: Change would break a published lesson, strand a published skill, or change an attempted activity
+                code: VALIDATION_ERROR
+        '422':
+          description: Activity is not publishable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Activity is not publishable
                 code: VALIDATION_ERROR
     delete:
       tags:
@@ -8988,6 +9221,16 @@ paths:
                 success: false
                 message: Resource not found
                 code: NOT_FOUND
+        '409':
+          description: Activity is in use
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Activity is in use
+                code: VALIDATION_ERROR
   /admin/activities/{activityId}/hints:
     put:
       tags:
@@ -9071,6 +9314,16 @@ paths:
                 success: false
                 message: Resource not found
                 code: NOT_FOUND
+        '409':
+          description: A hint with student usage cannot be removed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: A hint with student usage cannot be removed
+                code: VALIDATION_ERROR
         '422':
           description: Hints are not allowed for diagnostic, challenge or quiz activities
           content:
@@ -9164,6 +9417,16 @@ paths:
                 success: false
                 message: Resource not found
                 code: NOT_FOUND
+        '422':
+          description: Mapping skill or trigger_ref is invalid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Mapping skill or trigger_ref is invalid
+                code: VALIDATION_ERROR
   /admin/misconceptions:
     get:
       tags:
@@ -9399,6 +9662,16 @@ paths:
                 success: false
                 message: Resource not found
                 code: NOT_FOUND
+        '409':
+          description: Misconception in use cannot move skill
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Misconception in use cannot move skill
+                code: VALIDATION_ERROR
     delete:
       tags:
         - Admin
@@ -9460,6 +9733,16 @@ paths:
                 success: false
                 message: Resource not found
                 code: NOT_FOUND
+        '409':
+          description: Misconception is in use
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Misconception is in use
+                code: VALIDATION_ERROR
   /admin/achievements:
     post:
       tags:

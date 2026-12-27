@@ -16,7 +16,7 @@ export async function lessonPublishProblems(db: Prisma.TransactionClient, lesson
   if (!lesson?.content_json && !lesson?.content_ar && !lesson?.content_en)
     problems.push({ field: "content", message: "the lesson has no content" });
   const quiz = activities.filter((a) => a.question_set === "quiz");
-  const practical = activities.filter((a) => a.question_set === "activity" || PRACTICAL_TYPES.has(a.type));
+  const practical = activities.filter((a) => a.question_set !== "quiz" && (a.question_set === "activity" || PRACTICAL_TYPES.has(a.type)));
   if (quiz.length === 0) problems.push({ field: "quiz", message: "the lesson has no published quiz question" });
   else if (!quiz.some(isAnswerable))
     problems.push({ field: "quiz", message: "its published quiz questions cannot be answered or graded (check payload_json)" });

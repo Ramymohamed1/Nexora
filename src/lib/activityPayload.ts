@@ -21,7 +21,7 @@ const HIDDEN_ANYWHERE = new Set([
   "answer", "also_accept", "answer_total_egp",
   "required_order", "flexible_pairs", "goal_checks",
   "required_links", "forbidden_links", "interchangeable_links",
-  "hidden_fault", "planted_problems", "excluded", "check",
+  "hidden_fault", "planted_problems", "excluded", "check", "points_to_fault", "boot_order_first",
 ]);
 
 function strip(value: unknown, parentKey = ""): unknown {
@@ -32,6 +32,7 @@ function strip(value: unknown, parentKey = ""): unknown {
       if (HIDDEN_ANYWHERE.has(k)) continue;
       // tradeoff statements: "kind" (advantage / disadvantage) is the answer
       if (k === "kind" && parentKey === "statements") continue;
+      if (k === "ok" && parentKey === "readings") continue;
       out[k] = strip(v, k);
     }
     return out;

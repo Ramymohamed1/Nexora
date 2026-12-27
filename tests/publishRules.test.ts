@@ -185,3 +185,11 @@ test("a practical task with no success criteria in either language is refused", 
   assert.equal(problems.length, 1);
   assert.match(problems[0].message, /success criteria/);
 });
+
+test("options need unique non-empty ids and must be objects", () => {
+  const base = { type: "single_choice", question_set: "quiz" };
+  const mk = (options: unknown) => activityPublishProblems({ ...base, payload_json: { stem_en: "?", options } });
+  assert.ok(mk([{ text_en: "A", correct: true }, { id: "b", text_en: "B" }]).some((p) => /non-empty id/.test(p.message)));
+  assert.ok(mk([{ id: "a", text_en: "A", correct: true }, { id: "a", text_en: "B" }]).some((p) => /unique/.test(p.message)));
+  assert.ok(mk([{ id: "a", text_en: "A", correct: true }, "junk"]).some((p) => /every option must be an object/.test(p.message)));
+});

@@ -175,18 +175,26 @@ test("unpublishing a lesson cannot strand a skill taught only by its activities"
 test("delete racing a learner-data insert never destroys the inserted row", { skip: !enabled }, async () => {
   const skill = await req("POST", "/admin/skills", adminToken, { competency_id: ids.comp, code: `R${suffix}`, title_ar: "x", title_en: "Race" });
   const skillId = skill.json.data.id;
-  const [del, insert] = await Promise.allSettled([
-    req("DELETE", `/admin/skills/${skillId}`, adminToken),
-    prisma.recommendation.create({ data: { student_id: ids.student, skill_id: skillId, type: "prerequisite_review" } }),
-  ]);
-  const deleted = del.status === "fulfilled" && del.value.status === 204;
-  // Either the insert wins and the delete is refused (409), or the delete
-  // wins and the insert fails on the foreign key. Never both succeeding.
-  assert.ok(!(deleted && insert.status === "fulfilled"));
-  if (insert.status === "fulfilled") {
-    assert.equal(del.status === "fulfilled" && del.value.status, 409);
-    assert.ok(await prisma.recommendation.findUnique({ where: { id: insert.value.id } }));
-  }
+  // Deterministic: hold an uncommitted learner insert (shared FK lock), start
+  // the delete, prove it blocks, then commit. Delete must 409, row survives.
+  // On code without the row lock the delete counts 0 and destroys the row.
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  let insertedId = 0;
+  const insertTx = prisma.$transaction(async (tx: any) => {
+    const row = await tx.recommendation.create({ data: { student_id: ids.student, skill_id: skillId, type: "prerequisite_review" } });
+    insertedId = row.id;
+    await gate;
+  });
+  await new Promise((r) => setTimeout(r, 300));
+  let deleteSettled = false;
+  const del = req("DELETE", `/admin/skills/${skillId}`, adminToken).then((v) => { deleteSettled = true; return v; });
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(deleteSettled, false, "delete must block on the uncommitted learner insert");
+  release();
+  await insertTx;
+  assert.equal((await del).status, 409);
+  assert.ok(await prisma.recommendation.findUnique({ where: { id: insertedId } }));
 });
 
 test("delete dependency counts include learner-data relations", { skip: !enabled }, async () => {
@@ -212,4 +220,53 @@ test("concurrent opposite prerequisite writes cannot both create a cycle", { ski
     req("PUT", `/admin/skills/${b}/prerequisites`, adminToken, { prerequisites: [{ prerequisite_skill_id: a, requirement_type: "required" }] }),
   ]);
   assert.deepEqual([r1.status, r2.status].sort(), [200, 422]);
+});
+
+test("hints re-save preserves usage; mappings and attempted activities are guarded", { skip: !enabled }, async () => {
+  // read-by-id + competency update/delete (MS5/MS7)
+  assert.equal((await req("GET", `/admin/domains/${ids.domain}`, adminToken)).status, 200);
+  assert.equal((await req("GET", `/admin/competencies/${ids.comp}`, adminToken)).status, 200);
+  const comp2 = await req("POST", "/admin/competencies", adminToken, { domain_id: ids.domain, title_ar: "x", title_en: "Temp" });
+  assert.equal((await req("PATCH", `/admin/competencies/${comp2.json.data.id}`, adminToken, { title_en: "Temp2" })).status, 200);
+  assert.equal((await req("DELETE", `/admin/competencies/${comp2.json.data.id}`, adminToken)).status, 204);
+  // bad input is 400, not 500 (WR5)
+  assert.equal((await req("POST", "/admin/domains", adminToken, { code: `N${suffix}`, title_ar: "a\u0000b", title_en: "x", order_index: 2147483648 })).status, 400);
+
+  const practice = await req("POST", "/admin/activities", adminToken, {
+    lesson_id: ids.lesson, skill_id: ids.skill, type: "single_choice", question_set: "practice", is_published: false, payload_json: quizPayload,
+  });
+  assert.equal(practice.status, 201);
+  const pid = practice.json.data.id;
+  const hints = [{ hint_order: 1, hint_text_ar: "تلميح", hint_text_en: "Hint" }];
+  const set1 = await req("PUT", `/admin/activities/${pid}/hints`, adminToken, { hints });
+  assert.equal(set1.status, 200);
+  const hintId = set1.json.data[0].id;
+  const attempt = await prisma.attempts.create({ data: { student_id: ids.student, activity_id: pid } });
+  await prisma.attempt_hints.create({ data: { attempt_id: attempt.id, hint_id: hintId } });
+  const set2 = await req("PUT", `/admin/activities/${pid}/hints`, adminToken, { hints });
+  assert.equal(set2.status, 200);
+  assert.equal(set2.json.data[0].id, hintId, "hint id must survive re-save");
+  assert.equal(await prisma.attempt_hints.count({ where: { hint_id: hintId } }), 1);
+  assert.equal((await req("PUT", `/admin/activities/${pid}/hints`, adminToken, { hints: [] })).status, 409);
+  // attempted activity: answer/skill cannot change (MS4)
+  assert.equal((await req("PATCH", `/admin/activities/${pid}`, adminToken, { skill_id: ids.skill2 })).status, 409);
+  // mappings: wrong skill / correct trigger / unknown trigger refused, valid accepted (MS2)
+  const misc = await req("POST", "/admin/misconceptions", adminToken, { skill_id: ids.skill, code: `X${suffix}`, description_ar: "x", description_en: "x" });
+  const miscOther = await req("POST", "/admin/misconceptions", adminToken, { skill_id: ids.skill2, code: `Y${suffix}`, description_ar: "x", description_en: "x" });
+  const map = (mid: number, ref: string) => req("PUT", `/admin/activities/${pid}/misconceptions`, adminToken, { mappings: [{ misconception_id: mid, trigger_ref: ref }] });
+  assert.equal((await map(miscOther.json.data.id, "b")).status, 422);
+  assert.equal((await map(misc.json.data.id, "a")).status, 422);
+  assert.equal((await map(misc.json.data.id, "zzz")).status, 422);
+  assert.equal((await map(misc.json.data.id, "b")).status, 200);
+  // misconception in use cannot move skill (WR7)
+  assert.equal((await req("PATCH", `/admin/misconceptions/${misc.json.data.id}`, adminToken, { skill_id: ids.skill2 })).status, 409);
+  // activity delete: attempted -> 409; clean draft -> 204 (MS5)
+  assert.equal((await req("DELETE", `/admin/activities/${pid}`, adminToken)).status, 409);
+  const clean = await req("POST", "/admin/activities", adminToken, {
+    lesson_id: ids.lesson, skill_id: ids.skill, type: "single_choice", question_set: "practice", is_published: false, payload_json: quizPayload,
+  });
+  assert.equal((await req("DELETE", `/admin/activities/${clean.json.data.id}`, adminToken)).status, 204);
+  // lesson PATCH publish of incomplete draft -> 422 (WR9)
+  const draft = await req("POST", "/admin/lessons", adminToken, { domain_id: ids.domain, unit: "U9", code: `D9${suffix}`, title_ar: "x", title_en: "Draft" });
+  assert.equal((await req("PATCH", `/admin/lessons/${draft.json.data.id}`, adminToken, { is_published: true })).status, 422);
 });

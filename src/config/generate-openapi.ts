@@ -1023,7 +1023,7 @@ add('/diagnostics/sessions/{sessionId}/complete', 'post', 'Assessments', 'Comple
 // ===== Activities & attempts =====
 add('/activities', 'get', 'Activities', 'List activities by lesson, skill, or question set', {
   roles: S,
-  params: [queryParam('lessonId', INT_ID), queryParam('skillId', INT_ID), queryParam('questionSet', ref('QuestionSet'))],
+  params: [queryParam('lessonId', INT_ID), queryParam('skillId', INT_ID), queryParam('questionSet', ref('QuestionSet')), queryParam('published', bool())],
   page: true,
   resp: okPage(ref('StudentActivity')),
   errors: { '403': 'PREMIUM_REQUIRED for premium lessons without an active subscription' },
@@ -1262,6 +1262,8 @@ add('/admin/users/{userId}', 'patch', ADM, 'Update a user\'s role or account sta
 
 add('/admin/domains', 'get', ADM, 'List domains with competency/lesson counts', { roles: A, page: true, resp: okPage(ref('AdminDomain')) });
 add('/admin/competencies', 'get', ADM, 'List competencies with skill counts', { roles: A, params: [queryParam('domainId', INT_ID)], page: true, resp: okPage(ref('AdminCompetency')) });
+add('/admin/domains/{domainId}', 'get', ADM, 'Get a domain with counts', { roles: A, params: [pathParam('domainId')], resp: ok(ref('AdminDomain')) });
+add('/admin/competencies/{competencyId}', 'get', ADM, 'Get a competency with skill count', { roles: A, params: [pathParam('competencyId')], resp: ok(ref('AdminCompetency')) });
 add('/admin/domains', 'post', ADM, 'Create a domain', { roles: A, success: '201', body: ref('UpsertDomainRequest'), resp: ok(ref('Domain')), errors: { '409': 'Duplicate code' } });
 add('/admin/domains/{domainId}', 'patch', ADM, 'Update a domain', { roles: A, params: [pathParam('domainId')], body: ref('UpsertDomainRequest'), resp: ok(ref('Domain')) });
 add('/admin/competencies', 'post', ADM, 'Create a competency', { roles: A, success: '201', body: ref('UpsertCompetencyRequest'), resp: ok(ref('Competency')) });
@@ -1275,7 +1277,7 @@ add('/admin/skills', 'get', ADM, 'List skills (including unpublished)', {
   page: true,
   resp: okPage(ref('Skill')),
 });
-add('/admin/skills', 'post', ADM, 'Create a skill', { roles: A, success: '201', body: ref('UpsertSkillRequest'), resp: ok(ref('Skill')), errors: { '409': 'Duplicate code' } });
+add('/admin/skills', 'post', ADM, 'Create a skill', { roles: A, success: '201', body: ref('UpsertSkillRequest'), resp: ok(ref('Skill')), errors: { '409': 'Duplicate code', '422': 'A new skill cannot be created published' } });
 add('/admin/skills/{skillId}', 'get', ADM, 'Get a skill', { roles: A, params: [pathParam('skillId')], resp: ok(ref('Skill')) });
 add('/admin/skills/graph', 'get', ADM, 'Every skill and prerequisite edge in one read, with layer order and any cycle found in the data', {
   roles: A,
@@ -1293,14 +1295,14 @@ add('/admin/skills/graph', 'get', ADM, 'Every skill and prerequisite edge in one
     cycle: { type: ['array', 'null'], items: INT_ID },
   })),
 });
-add('/admin/skills/{skillId}', 'patch', ADM, 'Update a skill', { roles: A, params: [pathParam('skillId')], body: ref('UpsertSkillRequest'), resp: ok(ref('Skill')) });
+add('/admin/skills/{skillId}', 'patch', ADM, 'Update a skill', { roles: A, params: [pathParam('skillId')], body: ref('UpsertSkillRequest'), resp: ok(ref('Skill')), errors: { '409': 'Published skills require this skill', '422': 'Skill is not publishable' } });
 add('/admin/skills/{skillId}', 'delete', ADM, 'Delete a skill', { roles: A, success: '204', params: [pathParam('skillId')], description: 'Fails with 409 when learner data references the skill; unpublish it instead.', errors: { '409': 'Skill is in use' } });
 add('/admin/skills/{skillId}/prerequisites', 'put', ADM, 'Replace skill prerequisites (cycle validated)', {
   roles: A,
   params: [pathParam('skillId')],
   body: ref('SetPrerequisitesRequest'),
   resp: ok(arr(ref('SkillPrerequisite'))),
-  errors: { '422': 'PREREQUISITE_CYCLE' },
+  errors: { '409': 'Change would strand a published skill', '422': 'PREREQUISITE_CYCLE' },
 });
 
 add('/admin/lessons', 'get', ADM, 'List lessons (including unpublished)', {
@@ -1309,10 +1311,10 @@ add('/admin/lessons', 'get', ADM, 'List lessons (including unpublished)', {
   page: true,
   resp: okPage(ref('Lesson')),
 });
-add('/admin/lessons', 'post', ADM, 'Create a lesson', { roles: A, success: '201', body: ref('UpsertLessonRequest'), resp: ok(ref('Lesson')), errors: { '409': 'Duplicate code' } });
+add('/admin/lessons', 'post', ADM, 'Create a lesson', { roles: A, success: '201', body: ref('UpsertLessonRequest'), resp: ok(ref('Lesson')), errors: { '409': 'Duplicate code', '422': 'LESSON_NOT_PUBLISHABLE: create unpublished first' } });
 add('/admin/lessons/{lessonId}', 'get', ADM, 'Get a lesson', { roles: A, params: [pathParam('lessonId')], resp: ok(ref('Lesson')) });
-add('/admin/lessons/{lessonId}', 'patch', ADM, 'Update a lesson', { roles: A, params: [pathParam('lessonId')], body: ref('UpsertLessonRequest'), resp: ok(ref('Lesson')), errors: { '409': 'Change would break the published lesson or strand a published skill' } });
-add('/admin/lessons/{lessonId}', 'delete', ADM, 'Delete a lesson', { roles: A, success: '204', params: [pathParam('lessonId')] });
+add('/admin/lessons/{lessonId}', 'patch', ADM, 'Update a lesson', { roles: A, params: [pathParam('lessonId')], body: ref('UpsertLessonRequest'), resp: ok(ref('Lesson')), errors: { '409': 'Change would break the published lesson or strand a published skill', '422': 'LESSON_NOT_PUBLISHABLE' } });
+add('/admin/lessons/{lessonId}', 'delete', ADM, 'Delete a lesson', { roles: A, success: '204', params: [pathParam('lessonId')], errors: { '409': 'Lesson is in use' } });
 add('/admin/lessons/{lessonId}/publish', 'post', ADM, 'Publish a lesson after validating content, quiz and practical activity', {
   roles: A,
   params: [pathParam('lessonId')],
@@ -1329,20 +1331,20 @@ add('/admin/activities', 'get', ADM, 'List activities (including unpublished, wi
 });
 add('/admin/activities', 'post', ADM, 'Create an activity or practical task', { roles: A, success: '201', body: ref('UpsertActivityRequest'), resp: ok(ref('Activity')), errors: { '422': 'Violates activity rules (simulation_template, lesson_id)' } });
 add('/admin/activities/{activityId}', 'get', ADM, 'Get an activity', { roles: A, params: [pathParam('activityId')], resp: ok(ref('Activity')) });
-add('/admin/activities/{activityId}', 'patch', ADM, 'Update an activity', { roles: A, params: [pathParam('activityId')], body: ref('UpsertActivityRequest'), resp: ok(ref('Activity')), errors: { '409': 'Change would break a published lesson or strand a published skill' } });
-add('/admin/activities/{activityId}', 'delete', ADM, 'Delete an activity', { roles: A, success: '204', params: [pathParam('activityId')] });
+add('/admin/activities/{activityId}', 'patch', ADM, 'Update an activity', { roles: A, params: [pathParam('activityId')], body: ref('UpsertActivityRequest'), resp: ok(ref('Activity')), errors: { '409': 'Change would break a published lesson, strand a published skill, or change an attempted activity', '422': 'Activity is not publishable' } });
+add('/admin/activities/{activityId}', 'delete', ADM, 'Delete an activity', { roles: A, success: '204', params: [pathParam('activityId')], errors: { '409': 'Activity is in use' } });
 add('/admin/activities/{activityId}/hints', 'put', ADM, 'Replace the activity hints (max 3)', {
   roles: A,
   params: [pathParam('activityId')],
   body: ref('UpsertHintsRequest'),
   resp: ok(arr(ref('ActivityHint'))),
-  errors: { '422': 'Hints are not allowed for diagnostic, challenge or quiz activities' },
+  errors: { '409': 'A hint with student usage cannot be removed', '422': 'Hints are not allowed for diagnostic, challenge or quiz activities' },
 });
 add('/admin/activities/{activityId}/misconceptions', 'put', ADM, 'Replace the misconception mappings of an activity', {
   roles: A,
   params: [pathParam('activityId')],
   body: ref('SetActivityMisconceptionsRequest'),
-  resp: ok(arr(ref('Misconception'))),
+  resp: ok(arr(ref('Misconception'))), errors: { '422': 'Mapping skill or trigger_ref is invalid' },
 });
 
 add('/admin/misconceptions', 'get', ADM, 'List misconceptions', {
@@ -1352,8 +1354,8 @@ add('/admin/misconceptions', 'get', ADM, 'List misconceptions', {
   resp: okPage(ref('Misconception')),
 });
 add('/admin/misconceptions', 'post', ADM, 'Create a misconception', { roles: A, success: '201', body: ref('UpsertMisconceptionRequest'), resp: ok(ref('Misconception')), errors: { '409': 'Duplicate code' } });
-add('/admin/misconceptions/{misconceptionId}', 'patch', ADM, 'Update a misconception', { roles: A, params: [pathParam('misconceptionId')], body: ref('UpsertMisconceptionRequest'), resp: ok(ref('Misconception')) });
-add('/admin/misconceptions/{misconceptionId}', 'delete', ADM, 'Delete a misconception', { roles: A, success: '204', params: [pathParam('misconceptionId')] });
+add('/admin/misconceptions/{misconceptionId}', 'patch', ADM, 'Update a misconception', { roles: A, params: [pathParam('misconceptionId')], body: ref('UpsertMisconceptionRequest'), resp: ok(ref('Misconception')), errors: { '409': 'Misconception in use cannot move skill' } });
+add('/admin/misconceptions/{misconceptionId}', 'delete', ADM, 'Delete a misconception', { roles: A, success: '204', params: [pathParam('misconceptionId')], errors: { '409': 'Misconception is in use' } });
 
 add('/admin/achievements', 'post', ADM, 'Create an achievement', { roles: A, success: '201', body: ref('UpsertAchievementRequest'), resp: ok(ref('Achievement')), errors: { '409': 'Duplicate code' } });
 add('/admin/achievements/{achievementId}', 'patch', ADM, 'Update an achievement', { roles: A, params: [pathParam('achievementId')], body: ref('UpsertAchievementRequest'), resp: ok(ref('Achievement')) });

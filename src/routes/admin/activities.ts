@@ -13,7 +13,8 @@ import { sendResponse } from "../../lib/response";
 import { idParam } from "../../lib/schema";
 import { activitySelect } from "../../lib/serialize";
 import { getValid, validate } from "../../middlewares/validate";
-import { idParams, patchOf, text } from "./util";
+import { idParams, int32, patchOf, text } from "./util";
+import { queryBool } from "../../lib/enums";
 
 export const adminActivitiesRouter = Router();
 
@@ -25,10 +26,10 @@ const activityFields = z.object({
   type: ActivityType,
   question_set: QuestionSet,
   simulation_template: z.string().trim().min(1).max(10).nullable().optional(),
-  variant_number: z.number().int().min(1).optional(),
+  variant_number: int32.min(1).optional(),
   difficulty: ActivityDifficulty.nullable().optional(),
-  title_ar: z.string().trim().max(200).nullable().optional(),
-  title_en: z.string().trim().max(200).nullable().optional(),
+  title_ar: text(200).nullable().optional(),
+  title_en: text(200).nullable().optional(),
   is_published: z.boolean().optional(),
   payload_json: z.record(z.string(), z.unknown()).optional(),
 });
@@ -86,7 +87,7 @@ async function adminActivity(activityId: number) {
 
 // GET /admin/activities?lessonId&skillId&questionSet&page&limit
 const listActivities = {
-  query: paginationQuery.extend({ lessonId: idParam.optional(), skillId: idParam.optional(), questionSet: QuestionSet.optional() }),
+  query: paginationQuery.extend({ lessonId: idParam.optional(), skillId: idParam.optional(), questionSet: QuestionSet.optional(), published: queryBool.optional() }),
 };
 adminActivitiesRouter.get("/activities", validate(listActivities), async (req, res) => {
   const q = getValid(req, listActivities).query;
@@ -94,6 +95,7 @@ adminActivitiesRouter.get("/activities", validate(listActivities), async (req, r
     ...(q.lessonId ? { lesson_id: q.lessonId } : {}),
     ...(q.skillId ? { skill_id: q.skillId } : {}),
     ...(q.questionSet ? { question_set: q.questionSet } : {}),
+    ...(q.published !== undefined ? { is_published: q.published } : {}),
   };
   const [total, data] = await Promise.all([
     prisma.activities.count({ where }),
@@ -140,6 +142,12 @@ adminActivitiesRouter.patch("/activities/:activityId", validate(updateActivity),
     const problems = activityProblems(merged);
     if (problems.length) throw createAppError("VALIDATION_ERROR", undefined, { status: 422, details: problems });
     assertPublishable(merged);
+    const semantic = ["lesson_id", "skill_id", "type", "question_set", "simulation_template", "payload_json"] as const;
+    if (semantic.some((k) => body[k] !== undefined && JSON.stringify(body[k]) !== JSON.stringify(current[k]))) {
+      const attempts = await tx.attempts.count({ where: { activity_id: params.activityId } });
+      if (attempts)
+        throw createAppError("VALIDATION_ERROR", "Activity has attempts; its answer, set, skill and lesson cannot change", { status: 409 });
+    }
     if (body.question_set && ["quiz", "diagnostic", "challenge"].includes(body.question_set)) {
       const hints = await tx.activity_hints.count({ where: { activity_id: params.activityId } });
       if (hints)
@@ -194,14 +202,33 @@ const setHints = {
 };
 adminActivitiesRouter.put("/activities/:activityId/hints", validate(setHints), async (req, res) => {
   const { params, body } = getValid(req, setHints);
-  const activity = await prisma.activities.findUnique({ where: { id: params.activityId }, select: { question_set: true } });
-  if (!activity) throw createAppError("NOT_FOUND", "Activity not found");
-  if (body.hints.length && ["quiz", "diagnostic", "challenge"].includes(activity.question_set)) {
-    throw createAppError("HINTS_NOT_ALLOWED", `Hints are not allowed for ${activity.question_set} questions`, { status: 422 });
-  }
   const data = await curriculumTransaction(async (tx) => {
-    await tx.activity_hints.deleteMany({ where: { activity_id: params.activityId } });
-    if (body.hints.length) await tx.activity_hints.createMany({ data: body.hints.map((h) => ({ activity_id: params.activityId, ...h })) });
+    const activity = await tx.activities.findUnique({ where: { id: params.activityId }, select: { question_set: true } });
+    if (!activity) throw createAppError("NOT_FOUND", "Activity not found");
+    if (body.hints.length && ["quiz", "diagnostic", "challenge"].includes(activity.question_set)) {
+      throw createAppError("HINTS_NOT_ALLOWED", `Hints are not allowed for ${activity.question_set} questions`, { status: 422 });
+    }
+    const existing = await tx.activity_hints.findMany({ where: { activity_id: params.activityId }, select: hintSelect });
+    const keepOrders = new Set(body.hints.map((h) => h.hint_order));
+    for (const old of existing) {
+      if (!keepOrders.has(old.hint_order)) {
+        const used = await tx.attempt_hints.count({ where: { hint_id: old.id } });
+        if (used)
+          throw createAppError("VALIDATION_ERROR", "Hint has student usage and cannot be removed", {
+            status: 409,
+            details: [{ field: "hints", message: `hint ${old.hint_order} was opened ${used} time(s)` }],
+          });
+        await tx.activity_hints.delete({ where: { id: old.id } });
+      }
+    }
+    // Update in place by hint_order so hint ids (and attempt_hints) survive a re-save.
+    for (const h of body.hints) {
+      await tx.activity_hints.upsert({
+        where: { activity_id_hint_order: { activity_id: params.activityId, hint_order: h.hint_order } },
+        create: { activity_id: params.activityId, ...h },
+        update: { hint_text_ar: h.hint_text_ar, hint_text_en: h.hint_text_en },
+      });
+    }
     await audit(tx, req, "activity.hints.set", { type: "activity", id: params.activityId }, { count: body.hints.length });
     return tx.activity_hints.findMany({ where: { activity_id: params.activityId }, select: hintSelect, orderBy: { hint_order: "asc" } });
   });
@@ -215,18 +242,51 @@ const setMappings = {
 };
 adminActivitiesRouter.put("/activities/:activityId/misconceptions", validate(setMappings), async (req, res) => {
   const { params, body } = getValid(req, setMappings);
-  const activity = await prisma.activities.findUnique({ where: { id: params.activityId }, select: { id: true } });
-  if (!activity) throw createAppError("NOT_FOUND", "Activity not found");
   const unique = [...new Map(body.mappings.map((m) => [`${m.misconception_id}|${m.trigger_ref}`, m])).values()];
-  const ids = [...new Set(unique.map((m) => m.misconception_id))];
-  const found = await prisma.misconception.findMany({ where: { id: { in: ids } }, select: { id: true } });
-  const missing = ids.filter((id) => !found.some((f) => f.id === id));
-  if (missing.length) {
-    throw createAppError("VALIDATION_ERROR", undefined, {
-      details: missing.map((id) => ({ field: "mappings", message: `misconception ${id} does not exist` })),
-    });
-  }
   await curriculumTransaction(async (tx) => {
+    const activity = await tx.activities.findUnique({ where: { id: params.activityId }, select: { skill_id: true, payload_json: true } });
+    if (!activity) throw createAppError("NOT_FOUND", "Activity not found");
+    const ids = [...new Set(unique.map((m) => m.misconception_id))];
+    const found = await tx.misconception.findMany({ where: { id: { in: ids } }, select: { id: true, skill_id: true } });
+    const details: { field: string; message: string }[] = [];
+    for (const id of ids) {
+      const row = found.find((f) => f.id === id);
+      if (!row) details.push({ field: "mappings", message: `misconception ${id} does not exist` });
+      else if (row.skill_id !== activity.skill_id)
+        details.push({ field: "mappings", message: `misconception ${id} belongs to another skill` });
+    }
+    // trigger_ref must name a wrong option/action in the payload, never the correct answer.
+    const payload = (activity.payload_json ?? {}) as Record<string, unknown>;
+    const options = Array.isArray(payload.options) ? payload.options : [];
+    const wrong = new Set<string>();
+    const correct = new Set<string>();
+    for (const o of options) {
+      if (o && typeof o === "object" && "id" in o) {
+        const id = String((o as any).id);
+        ((o as any).correct === true ? correct : wrong).add(id);
+      }
+    }
+    const collectActions = (v: unknown) => {
+      if (Array.isArray(v)) return v.forEach(collectActions);
+      if (v && typeof v === "object") {
+        const o = v as Record<string, unknown>;
+        for (const k of ["wrong_actions", "misconception_actions"]) {
+          const list = o[k];
+          if (Array.isArray(list)) for (const a of list) wrong.add(String(typeof a === "object" && a ? (a as any).id ?? a : a));
+        }
+        Object.values(o).forEach(collectActions);
+      }
+    };
+    collectActions(payload);
+    for (const m of unique) {
+      if (correct.has(m.trigger_ref))
+        details.push({ field: "mappings", message: `trigger_ref ${m.trigger_ref} is the correct answer` });
+      else if (wrong.size && !wrong.has(m.trigger_ref))
+        details.push({ field: "mappings", message: `trigger_ref ${m.trigger_ref} is not a wrong option or action of this activity` });
+      else if (!wrong.size)
+        details.push({ field: "mappings", message: `trigger_ref ${m.trigger_ref} cannot be verified: activity has no wrong options or actions` });
+    }
+    if (details.length) throw createAppError("VALIDATION_ERROR", undefined, { status: 422, details });
     await tx.activity_misconception.deleteMany({ where: { activity_id: params.activityId } });
     if (unique.length) await tx.activity_misconception.createMany({ data: unique.map((m) => ({ activity_id: params.activityId, ...m })) });
     await audit(tx, req, "activity.misconceptions.set", { type: "activity", id: params.activityId }, { mappings: unique });
@@ -273,6 +333,17 @@ const updateMisconception = { ...misconceptionParams, body: patchOf(misconceptio
 adminActivitiesRouter.patch("/misconceptions/:misconceptionId", validate(updateMisconception), async (req, res) => {
   const { params, body } = getValid(req, updateMisconception);
   const data = await curriculumTransaction(async (tx) => {
+    const current = await tx.misconception.findUnique({ where: { id: params.misconceptionId }, select: { skill_id: true } });
+    if (!current) throw createAppError("NOT_FOUND", "Misconception not found");
+    if (body.skill_id !== undefined && body.skill_id !== current.skill_id) {
+      const [mapped, gaps, attempts] = await Promise.all([
+        tx.activity_misconception.count({ where: { misconception_id: params.misconceptionId } }),
+        tx.learning_gap.count({ where: { misconception_id: params.misconceptionId } }),
+        tx.attempt_misconception.count({ where: { misconception_id: params.misconceptionId } }),
+      ]);
+      if (mapped + gaps + attempts > 0)
+        throw createAppError("VALIDATION_ERROR", "Misconception is in use and cannot move to another skill", { status: 409 });
+    }
     const row = await tx.misconception.update({ where: { id: params.misconceptionId }, data: body, select: misconceptionSelect });
     await audit(tx, req, "misconception.update", { type: "misconception", id: row.id }, body);
     return row;

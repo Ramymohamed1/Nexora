@@ -8,10 +8,23 @@ import { prisma } from "./prisma";
  * released on commit or rollback and never leaks across pooled connections.
  */
 export async function curriculumTransaction<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
-  return prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('nexora:curriculum-admin'))`;
-    return fn(tx);
-  });
+  try {
+    return await prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SET LOCAL lock_timeout = '10s'`;
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('nexora:curriculum-admin'))`;
+        return fn(tx);
+      },
+      { maxWait: 15_000, timeout: 20_000 },
+    );
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    if (/lock timeout|55P03|canceling statement due to lock timeout/i.test(msg)) {
+      const { createAppError } = await import("./errors");
+      throw createAppError("VALIDATION_ERROR", "Another curriculum write is in progress; retry", { status: 409, cause: err });
+    }
+    throw err;
+  }
 }
 
 const LOCKABLE_TABLES = {

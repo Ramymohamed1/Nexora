@@ -52,7 +52,8 @@ curriculumRouter.get("/skills", anyRole, validate(skillsQuery), async (req, res)
       where, select: { ...skillSelect, ...prereqSelect }, orderBy: [{ competency_id: "asc" }, { id: "asc" }], ...toSkipTake(q),
     }),
   ]);
-  sendResponse(res, { data: rows.map(withPrerequisites), meta: toPageMeta(q, total) });
+  const publishedIds = new Set((await prisma.skills.findMany({ where: { is_published: true }, select: { id: true } })).map((x) => x.id));
+  sendResponse(res, { data: rows.map((r) => { const w = withPrerequisites(r) as any; return { ...w, prerequisites: w.prerequisites.filter((x: any) => publishedIds.has(x.prerequisite_skill_id)) }; }), meta: toPageMeta(q, total) });
 });
 
 // GET /curriculum/skills/:skillId
@@ -61,13 +62,16 @@ curriculumRouter.get("/skills/:skillId", anyRole, validate(skillParams), async (
   const { skillId } = getValid(req, skillParams).params;
   const row = await prisma.skills.findFirst({ where: { id: skillId, is_published: true }, select: { ...skillSelect, ...prereqSelect } });
   if (!row) throw createAppError("NOT_FOUND", "Skill not found");
-  sendResponse(res, { data: withPrerequisites(row) });
+  const w = withPrerequisites(row) as any;
+  const published = await prisma.skills.findMany({ where: { id: { in: w.prerequisites.map((x: any) => x.prerequisite_skill_id) }, is_published: true }, select: { id: true } });
+  const ok = new Set(published.map((x) => x.id));
+  sendResponse(res, { data: { ...w, prerequisites: w.prerequisites.filter((x: any) => ok.has(x.prerequisite_skill_id)) } });
 });
 
 // GET /curriculum/lessons?domainId&unit&skillId&page&limit
 // No content in the list (it is large). is_locked tells the app which lessons need Premium.
 const lessonsQuery = {
-  query: paginationQuery.extend({ domainId: idParam.optional(), unit: z.string().max(10).optional(), skillId: idParam.optional() }),
+  query: paginationQuery.extend({ domainId: idParam.optional(), unit: z.string().max(10).refine((v) => !v.includes("\u0000")).optional(), skillId: idParam.optional() }),
 };
 curriculumRouter.get("/lessons", anyRole, validate(lessonsQuery), async (req, res) => {
   const q = getValid(req, lessonsQuery).query;

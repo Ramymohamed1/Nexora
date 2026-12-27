@@ -27,8 +27,8 @@ activitiesRouter.get("/", student, validate(listQuery), async (req, res) => {
   const q = getValid(req, listQuery).query;
   const unlocked = await premiumUnlocked(req.user!);
   if (q.lessonId && !unlocked) {
-    const lesson = await prisma.lesson.findUnique({ where: { id: q.lessonId }, select: { is_premium: true } });
-    if (lesson?.is_premium) throw createAppError("PREMIUM_REQUIRED");
+    const lesson = await prisma.lesson.findUnique({ where: { id: q.lessonId }, select: { is_premium: true, is_published: true } });
+    if (lesson?.is_published && lesson.is_premium) throw createAppError("PREMIUM_REQUIRED");
   }
   const where = {
     AND: [
@@ -51,10 +51,10 @@ activitiesRouter.get("/:activityId", student, validate(params), async (req, res)
   const { activityId } = getValid(req, params).params;
   const row = await prisma.activities.findFirst({
     where: { AND: [{ id: activityId }, studentActivityWhere(true)] },
-    select: { ...activitySelect, lesson: { select: { is_premium: true } } },
+    select: { ...activitySelect, lesson: { select: { is_premium: true, is_published: true } } },
   });
   if (!row) throw createAppError("NOT_FOUND", "Activity not found");
   const { lesson, ...activity } = row;
-  if (lesson?.is_premium && !(await premiumUnlocked(req.user!))) throw createAppError("PREMIUM_REQUIRED");
+  if (lesson?.is_published && lesson.is_premium && !(await premiumUnlocked(req.user!))) throw createAppError("PREMIUM_REQUIRED");
   sendResponse(res, { data: toStudentActivity(activity) });
 });

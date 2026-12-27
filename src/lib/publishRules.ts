@@ -34,7 +34,19 @@ export function activityPayloadProblems(type: string, payload: unknown): Problem
     problems.push({ field: "payload_json", message: "the activity has no question or instruction text" });
   }
 
-  const options = asList(payload.options).filter(isObject);
+  const rawOptions = asList(payload.options);
+  const options = rawOptions.filter(isObject);
+  if (rawOptions.length > 0 && options.length !== rawOptions.length) {
+    problems.push({ field: "payload_json.options", message: "every option must be an object with an id and text" });
+  }
+  if (options.length > 0) {
+    const ids = options.map((o) => o.id);
+    if (ids.some((id) => !(typeof id === "string" && id.trim()) && typeof id !== "number")) {
+      problems.push({ field: "payload_json.options", message: "every option needs a non-empty id" });
+    } else if (new Set(ids.map(String)).size !== ids.length) {
+      problems.push({ field: "payload_json.options", message: "option ids must be unique" });
+    }
+  }
   const hasConfig = isObject(payload.config) && Object.keys(payload.config).length > 0;
 
   // The shape decides, not the type name: a troubleshooting question is often a plain multiple choice,

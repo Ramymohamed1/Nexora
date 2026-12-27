@@ -13,7 +13,7 @@ import { assertPublishedLessonValid, assertPublishedSkillValid, assertSkillsOfLe
 import { idParam } from "../../lib/schema";
 import { lessonDetailSelect, lessonSelect, num, prereqSelect, skillSelect, toLesson, withPrerequisites } from "../../lib/serialize";
 import { getValid, validate } from "../../middlewares/validate";
-import { idParams, nullableText, patchOf, text } from "./util";
+import { idParams, int32, nullableText, patchOf, text } from "./util";
 
 export const adminCurriculumRouter = Router();
 
@@ -23,7 +23,7 @@ const domainBody = z.object({
   code: text(50),
   title_ar: text(200),
   title_en: text(200),
-  order_index: z.number().int().optional(),
+  order_index: int32.optional(),
 });
 const domainSelect = { id: true, code: true, title_ar: true, title_en: true, order_index: true } as const;
 
@@ -43,6 +43,15 @@ adminCurriculumRouter.get("/domains", validate(listDomains), async (req, res) =>
     data: rows.map(({ _count, ...d }) => ({ ...d, competency_count: _count.competencies, lesson_count: _count.lesson })),
     meta: toPageMeta(q, total),
   });
+});
+
+// GET /admin/domains/:domainId
+adminCurriculumRouter.get("/domains/:domainId", validate(idParams("domainId")), async (req, res) => {
+  const { domainId } = getValid(req, idParams("domainId")).params;
+  const row = await prisma.domains.findUnique({ where: { id: domainId }, select: { ...domainSelect, _count: { select: { competencies: true, lesson: true } } } });
+  if (!row) throw createAppError("NOT_FOUND", "Domain not found");
+  const { _count, ...d } = row;
+  sendResponse(res, { data: { ...d, competency_count: _count.competencies, lesson_count: _count.lesson } });
 });
 
 // POST /admin/domains
@@ -109,7 +118,7 @@ const competencyBody = z.object({
   domain_id: idParam,
   title_ar: text(200),
   title_en: text(200),
-  order_index: z.number().int().optional(),
+  order_index: int32.optional(),
 });
 const competencySelect = { id: true, domain_id: true, title_ar: true, title_en: true, order_index: true } as const;
 
@@ -131,6 +140,15 @@ adminCurriculumRouter.get("/competencies", validate(listCompetencies), async (re
     data: rows.map(({ _count, ...c }) => ({ ...c, skill_count: _count.skills })),
     meta: toPageMeta(q, total),
   });
+});
+
+// GET /admin/competencies/:competencyId
+adminCurriculumRouter.get("/competencies/:competencyId", validate(idParams("competencyId")), async (req, res) => {
+  const { competencyId } = getValid(req, idParams("competencyId")).params;
+  const row = await prisma.competencies.findUnique({ where: { id: competencyId }, select: { ...competencySelect, _count: { select: { skills: true } } } });
+  if (!row) throw createAppError("NOT_FOUND", "Competency not found");
+  const { _count, ...c } = row;
+  sendResponse(res, { data: { ...c, skill_count: _count.skills } });
 });
 
 // POST /admin/competencies
@@ -373,17 +391,8 @@ adminCurriculumRouter.put("/skills/:skillId/prerequisites", validate(setPrereqs)
       where: { NOT: { skill_id: skillId } },
       select: { skill_id: true, prerequisite_skill_id: true },
     });
-    const next = new Map<number, number[]>();
-    for (const e of edges) next.set(e.skill_id, [...(next.get(e.skill_id) ?? []), e.prerequisite_skill_id]);
-    const stack = [...ids];
-    const seen = new Set<number>();
-    while (stack.length) {
-      const cur = stack.pop()!;
-      if (cur === skillId) throw createAppError("PREREQUISITE_CYCLE");
-      if (seen.has(cur)) continue;
-      seen.add(cur);
-      stack.push(...(next.get(cur) ?? []));
-    }
+    if (findCycle([...edges, ...list.map((x) => ({ skill_id: skillId, prerequisite_skill_id: x.prerequisite_skill_id }))]))
+      throw createAppError("PREREQUISITE_CYCLE");
     const before = await tx.skill_prerequisite.findMany({ where: { skill_id: skillId }, select: { prerequisite_skill_id: true, requirement_type: true } });
     await tx.skill_prerequisite.deleteMany({ where: { skill_id: skillId } });
     if (list.length) await tx.skill_prerequisite.createMany({ data: list.map((x) => ({ skill_id: skillId, ...x })) });
@@ -416,7 +425,7 @@ const lessonBody = z.object({
   content_en: nullableText.optional(),
   is_premium: z.boolean().optional(),
   is_published: z.boolean().optional(),
-  order_index: z.number().int().optional(),
+  order_index: int32.optional(),
   skills: lessonSkills.optional(),
 });
 
@@ -441,7 +450,7 @@ adminCurriculumRouter.get("/lessons", validate(listLessons), async (req, res) =>
   sendResponse(res, { data: rows.map(toLesson), meta: toPageMeta(q, total) });
 });
 
-// POST /admin/lessons  (created unpublished unless is_published = true and it passes the publish checks)
+// POST /admin/lessons  (always created unpublished; publish after adding quiz + practical)
 const createLesson = { body: lessonBody };
 adminCurriculumRouter.post("/lessons", validate(createLesson), async (req, res) => {
   const { skills, is_published, ...fields } = getValid(req, createLesson).body;
@@ -482,14 +491,19 @@ adminCurriculumRouter.patch("/lessons/:lessonId", validate(updateLesson), async 
   const skills = rawSkills as z.output<typeof lessonSkills> | undefined;
   await curriculumTransaction(async (tx) => {
     const before = await tx.lesson_skill.findMany({ where: { lesson_id: params.lessonId }, select: { skill_id: true } });
-    const exists = await tx.lesson.findUnique({ where: { id: params.lessonId }, select: { id: true } });
+    const exists = await tx.lesson.findUnique({ where: { id: params.lessonId }, select: { id: true, is_published: true } });
     if (!exists) throw createAppError("NOT_FOUND", "Lesson not found");
     if (Object.keys(fields).length) await tx.lesson.update({ where: { id: params.lessonId }, data: fields });
     if (skills) {
       await tx.lesson_skill.deleteMany({ where: { lesson_id: params.lessonId } });
       if (skills.length) await tx.lesson_skill.createMany({ data: skills.map((x) => ({ lesson_id: params.lessonId, ...x })) });
     }
-    await assertPublishedLessonValid(tx, params.lessonId);
+    if (fields.is_published === true && !exists.is_published) {
+      const problems = await lessonPublishProblems(tx, params.lessonId);
+      if (problems.length) throw createAppError("LESSON_NOT_PUBLISHABLE", undefined, { details: problems });
+    } else {
+      await assertPublishedLessonValid(tx, params.lessonId);
+    }
     // Unpublishing/remapping must not leave a published skill with nothing teaching it,
     // including skills taught only by this lesson's activities (assertSkillsOfLessonValid).
     const affected = new Set([...before.map((x) => x.skill_id), ...(skills?.map((x) => x.skill_id) ?? [])]);
