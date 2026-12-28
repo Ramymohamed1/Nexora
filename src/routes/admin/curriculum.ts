@@ -433,6 +433,9 @@ const lessonBody = z.object({
   content_json: z.unknown().optional().refine(() => false, { message: "content_json authoring is not supported by this API" }),
   media: z.unknown().optional().refine(() => false, { message: "lesson media authoring is not supported by this API" }),
   lesson_media: z.unknown().optional().refine(() => false, { message: "lesson media authoring is not supported by this API" }),
+  // Camel-case spellings of the same fields: rejected too, never silently dropped.
+  contentJson: z.unknown().optional().refine(() => false, { message: "content_json authoring is not supported by this API" }),
+  lessonMedia: z.unknown().optional().refine(() => false, { message: "lesson media authoring is not supported by this API" }),
 });
 
 const adminLesson = async (lessonId: number) => {
@@ -459,7 +462,7 @@ adminCurriculumRouter.get("/lessons", validate(listLessons), async (req, res) =>
 // POST /admin/lessons  (always created unpublished; publish after adding quiz + practical)
 const createLesson = { body: lessonBody };
 adminCurriculumRouter.post("/lessons", validate(createLesson), async (req, res) => {
-  const { skills, is_published, content_json: _contentJson, media: _media, lesson_media: _lessonMedia, ...fields } = getValid(req, createLesson).body;
+  const { skills, is_published, content_json: _cj, media: _m, lesson_media: _lm, contentJson: _cJ, lessonMedia: _lM, ...fields } = getValid(req, createLesson).body;
   if (is_published) {
     // A brand-new lesson has no activities yet, so it cannot pass the publish checks.
     throw createAppError("LESSON_NOT_PUBLISHABLE", "Create the lesson first, add its quiz and practical activity, then publish it");
@@ -493,7 +496,7 @@ adminCurriculumRouter.get("/lessons/:lessonId", validate(lessonParams), async (r
 const updateLesson = { ...lessonParams, body: patchOf(lessonBody) };
 adminCurriculumRouter.patch("/lessons/:lessonId", validate(updateLesson), async (req, res) => {
   const { params, body } = getValid(req, updateLesson);
-  const { skills: rawSkills, content_json: _contentJson, media: _media, lesson_media: _lessonMedia, ...fields } = body;
+  const { skills: rawSkills, content_json: _cj, media: _m, lesson_media: _lm, contentJson: _cJ, lessonMedia: _lM, ...fields } = body;
   const skills = rawSkills as z.output<typeof lessonSkills> | undefined;
   await curriculumTransaction(async (tx) => {
     const before = await tx.lesson_skill.findMany({ where: { lesson_id: params.lessonId }, select: { skill_id: true } });

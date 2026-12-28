@@ -640,7 +640,8 @@ const schemas: Record<string, SchemaObj> = {
       order_index: int(),
       skills: arr(obj({ skill_id: INT_ID, role_in_lesson: ref('LessonSkillRole'), weight: num({ minimum: 0, maximum: 1 }) })),
     },
-    ['domain_id', 'unit', 'code', 'title_ar', 'title_en']
+    ['domain_id', 'unit', 'code', 'title_ar', 'title_en'],
+    'Lesson content_json/media authoring is not supported: sending content_json, media, lesson_media, contentJson or lessonMedia is refused with 400, never silently dropped.'
   ),
   UpsertActivityRequest: obj(
     {

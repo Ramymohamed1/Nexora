@@ -405,3 +405,182 @@ test("guards: delete/published/audit, content_json rejection, mapping 500s", { s
   assert.ok(audits.length >= 4, `expected audit rows, got ${audits.length}`);
   assert.ok(audits.every((a: any) => a.actor_user_id && a.target_type));
 });
+
+test("learner-data guards each refuse on their own (mutation coverage)", { skip: !enabled }, async () => {
+  const mkDomain = async (code: string) =>
+    (await req("POST", "/admin/domains", adminToken, { code, title_ar: "x", title_en: code })).json.data.id;
+  const mkSkill = async (compId: number, code: string) =>
+    (await req("POST", "/admin/skills", adminToken, { competency_id: compId, code, title_ar: "x", title_en: code })).json.data.id;
+
+  // Lesson delete guard: lesson_progress alone (no activities) refuses.
+  const d1 = await mkDomain(`G1${suffix}`);
+  const lesson = await req("POST", "/admin/lessons", adminToken, {
+    domain_id: d1, unit: "U1", code: `GL${suffix}`, title_ar: "x", title_en: "Guard lesson",
+  });
+  const guardLessonId = lesson.json.data.id;
+  await prisma.lesson_progress.create({ data: { student_id: ids.student, lesson_id: guardLessonId } });
+  const lessonDel = await req("DELETE", `/admin/lessons/${guardLessonId}`, adminToken);
+  assert.equal(lessonDel.status, 409);
+  assert.ok(lessonDel.json.details.some((d: any) => d.field === "lesson_progress"));
+  assert.ok(await prisma.lesson_progress.findFirst({ where: { lesson_id: guardLessonId } }));
+
+  // Domain delete guard: a student achievement alone refuses.
+  const d2 = await mkDomain(`G2${suffix}`);
+  const achievement = await prisma.achievement.create({
+    data: { code: `GA${suffix}`, title_ar: "x", title_en: "Guard achievement" },
+  });
+  await prisma.student_achievement.create({
+    data: { student_id: ids.student, achievement_id: achievement.id, domain_id: d2 },
+  });
+  const domainDel = await req("DELETE", `/admin/domains/${d2}`, adminToken);
+  assert.equal(domainDel.status, 409);
+  assert.ok(domainDel.json.details.some((d: any) => d.field === "student_achievement"));
+
+  // Skill delete guard: skill_mastery alone refuses.
+  const masterySkillId = await mkSkill(ids.comp, `GM${suffix}`);
+  await prisma.skill_mastery.create({ data: { student_id: ids.student, skill_id: masterySkillId } });
+  const skillDel = await req("DELETE", `/admin/skills/${masterySkillId}`, adminToken);
+  assert.equal(skillDel.status, 409);
+  assert.ok(skillDel.json.details.some((d: any) => d.field === "skill_mastery"));
+
+  // Used hint: its text cannot change.
+  const practice = await req("POST", "/admin/activities", adminToken, {
+    lesson_id: ids.lesson, skill_id: ids.skill, type: "single_choice", question_set: "practice",
+    is_published: false, payload_json: quizPayload,
+  });
+  const practiceId = practice.json.data.id;
+  const hintId = (await req("PUT", `/admin/activities/${practiceId}/hints`, adminToken, {
+    hints: [{ hint_order: 1, hint_text_ar: "تلميح", hint_text_en: "Hint" }],
+  })).json.data[0].id;
+  const attempt = await prisma.attempts.create({ data: { student_id: ids.student, activity_id: practiceId } });
+  await prisma.attempt_hints.create({ data: { attempt_id: attempt.id, hint_id: hintId } });
+  assert.equal((await req("PUT", `/admin/activities/${practiceId}/hints`, adminToken, {
+    hints: [{ hint_order: 1, hint_text_ar: "تلميح", hint_text_en: "Changed hint" }],
+  })).status, 409);
+
+  // No hints on quiz / diagnostic / challenge.
+  for (const question_set of ["quiz", "diagnostic", "challenge"] as const) {
+    const a = await req("POST", "/admin/activities", adminToken, {
+      lesson_id: question_set === "quiz" ? ids.lesson : null, skill_id: ids.skill,
+      type: "single_choice", question_set, is_published: false, payload_json: quizPayload,
+    });
+    assert.equal(a.status, 201, question_set);
+    assert.equal((await req("PUT", `/admin/activities/${a.json.data.id}/hints`, adminToken, {
+      hints: [{ hint_order: 1, hint_text_ar: "تلميح", hint_text_en: "Hint" }],
+    })).status, 422, question_set);
+  }
+
+  // Hints block changing the question set to quiz.
+  const hinted = await req("POST", "/admin/activities", adminToken, {
+    lesson_id: ids.lesson, skill_id: ids.skill, type: "single_choice", question_set: "practice",
+    is_published: false, payload_json: quizPayload,
+  });
+  await req("PUT", `/admin/activities/${hinted.json.data.id}/hints`, adminToken, {
+    hints: [{ hint_order: 1, hint_text_ar: "تلميح", hint_text_en: "Hint" }],
+  });
+  assert.equal((await req("PATCH", `/admin/activities/${hinted.json.data.id}`, adminToken, {
+    question_set: "quiz",
+  })).status, 422);
+
+  // Mappings are rechecked after a payload edit (no attempts masking it).
+  const mapped = await req("POST", "/admin/activities", adminToken, {
+    lesson_id: ids.lesson, skill_id: ids.skill, type: "single_choice", question_set: "practice",
+    is_published: false, payload_json: quizPayload,
+  });
+  const misc = await req("POST", "/admin/misconceptions", adminToken, {
+    skill_id: ids.skill, code: `GR${suffix}`, description_ar: "x", description_en: "x",
+  });
+  assert.equal((await req("PUT", `/admin/activities/${mapped.json.data.id}/misconceptions`, adminToken, {
+    mappings: [{ misconception_id: misc.json.data.id, trigger_ref: "option:b" }],
+  })).status, 200);
+  const swapped = { ...quizPayload, options: quizPayload.options.map((o: any) => ({ ...o, correct: o.id === "b" })) };
+  assert.equal((await req("PATCH", `/admin/activities/${mapped.json.data.id}`, adminToken, {
+    payload_json: swapped,
+  })).status, 422);
+
+  // A required step (config.required_order) is not a misconception trigger.
+  const sim = await req("POST", "/admin/activities", adminToken, {
+    lesson_id: ids.lesson, skill_id: ids.skill, type: "simulation", question_set: "practice",
+    simulation_template: "order", is_published: false,
+    payload_json: { instructions_en: "Order", config: { palette: [{ id: "s_save" }, { id: "x_delete" }], required_order: ["s_save"] } },
+  });
+  assert.equal(sim.status, 201);
+  const simMap = (ref: string) => req("PUT", `/admin/activities/${sim.json.data.id}/misconceptions`, adminToken, {
+    mappings: [{ misconception_id: misc.json.data.id, trigger_ref: ref }],
+  });
+  assert.equal((await simMap("palette:s_save")).status, 422);
+  assert.equal((await simMap("palette:x_delete")).status, 200);
+
+  // Published skill: adding an unpublished required prerequisite is refused;
+  // an unpublished recommended one is allowed but hidden from students.
+  const draftSkillId = await mkSkill(ids.comp, `GD${suffix}`);
+  assert.equal((await req("PUT", `/admin/skills/${ids.skill2}/prerequisites`, adminToken, {
+    prerequisites: [
+      { prerequisite_skill_id: ids.skill, requirement_type: "required" },
+      { prerequisite_skill_id: draftSkillId, requirement_type: "required" },
+    ],
+  })).status, 409);
+  assert.equal((await req("PUT", `/admin/skills/${ids.skill2}/prerequisites`, adminToken, {
+    prerequisites: [
+      { prerequisite_skill_id: ids.skill, requirement_type: "required" },
+      { prerequisite_skill_id: draftSkillId, requirement_type: "recommended" },
+    ],
+  })).status, 200);
+  const studentSkills = await req("GET", `/curriculum/skills?competencyId=${ids.comp}`, studentToken);
+  const seenSkill2 = studentSkills.json.data.find((s: any) => s.id === ids.skill2);
+  assert.ok(seenSkill2.prerequisites.some((p: any) => p.prerequisite_skill_id === ids.skill));
+  assert.ok(!seenSkill2.prerequisites.some((p: any) => p.prerequisite_skill_id === draftSkillId));
+  const studentSkill2 = await req("GET", `/curriculum/skills/${ids.skill2}`, studentToken);
+  assert.ok(!studentSkill2.json.data.prerequisites.some((p: any) => p.prerequisite_skill_id === draftSkillId));
+  await req("PUT", `/admin/skills/${ids.skill2}/prerequisites`, adminToken, {
+    prerequisites: [{ prerequisite_skill_id: ids.skill, requirement_type: "required" }],
+  });
+
+  // Unpublished skills are hidden on student lesson list and detail.
+  assert.equal((await req("PATCH", `/admin/lessons/${ids.lesson}`, adminToken, {
+    skills: [
+      { skill_id: ids.skill, role_in_lesson: "primary", weight: 1 },
+      { skill_id: draftSkillId, role_in_lesson: "secondary", weight: 0.5 },
+    ],
+  })).status, 200);
+  const studentLessons = await req("GET", `/curriculum/lessons?domainId=${ids.domain}`, studentToken);
+  const seenLesson = studentLessons.json.data.find((l: any) => l.id === ids.lesson);
+  assert.ok(seenLesson.skills.some((s: any) => s.skill_id === ids.skill));
+  assert.ok(!seenLesson.skills.some((s: any) => s.skill_id === draftSkillId));
+  const studentLesson = await req("GET", `/curriculum/lessons/${ids.lesson}`, studentToken);
+  assert.ok(!studentLesson.json.data.skills.some((s: any) => s.skill_id === draftSkillId));
+  await req("PATCH", `/admin/lessons/${ids.lesson}`, adminToken, {
+    skills: [{ skill_id: ids.skill, role_in_lesson: "primary", weight: 1 }],
+  });
+
+  // Illustration briefs / unlisted answer keys never reach students.
+  const leaky = await req("POST", "/admin/activities", adminToken, {
+    lesson_id: ids.lesson, skill_id: ids.skill, type: "single_choice", question_set: "practice",
+    is_published: true,
+    payload_json: {
+      ...quizPayload,
+      assets: [{ id: "board", url: "x.png", brief_en: "1 desktop PC, 2 open laptop" }],
+      answers: ["a"], correctAnswer: "a",
+    },
+  });
+  assert.equal(leaky.status, 201);
+  const studentView = await req("GET", `/activities/${leaky.json.data.id}`, studentToken);
+  assert.equal(studentView.status, 200);
+  const served = JSON.stringify(studentView.json.data.payload_json);
+  assert.ok(!served.includes("brief_en") && !served.includes("desktop PC"));
+  assert.ok(!served.includes("correctAnswer") && !served.includes('"answers"'));
+
+  // Lone surrogates and camel-case content fields are 400, not 500/silent.
+  assert.equal((await req("POST", "/admin/domains", adminToken, {
+    code: `GS${suffix}`, title_ar: "x", title_en: "bad \ud800 title",
+  })).status, 400);
+  assert.equal((await req("PATCH", `/admin/activities/${mapped.json.data.id}`, adminToken, {
+    payload_json: { ...quizPayload, stem_en: "bad \ud800 stem" },
+  })).status, 400);
+  assert.equal((await req("PATCH", `/admin/lessons/${ids.lesson}`, adminToken, {
+    title_en: "Lesson", contentJson: { a: 1 },
+  })).status, 400);
+  assert.equal((await req("PATCH", `/admin/lessons/${ids.lesson}`, adminToken, {
+    title_en: "Lesson", lessonMedia: [],
+  })).status, 400);
+});

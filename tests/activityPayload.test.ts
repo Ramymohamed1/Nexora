@@ -27,3 +27,22 @@ test("config.answer and config.scoring never reach students", () => {
   assert.equal(out.correct_option_id, undefined);
   assert.equal(out.solution, undefined);
 });
+
+test("illustration briefs and unlisted answer-key names never reach students", () => {
+  const out = publicPayload({
+    stem_en: "?",
+    assets: [{ id: "board", url: "x.png", brief_en: "1 desktop PC, 2 open laptop", brief_ar: "١" }],
+    answers: ["a"],
+    correctAnswer: "a",
+    answer_key: "a",
+    right_option: "a",
+    config: { items: [{ id: "a" }], correct_options: ["a"], isCorrect: true, resolution: "1920 × 1080" },
+  }) as any;
+  assert.deepEqual(out.assets, [{ id: "board", url: "x.png" }]);
+  assert.equal(out.answers, undefined);
+  assert.equal(out.correctAnswer, undefined);
+  assert.equal(out.answer_key, undefined);
+  assert.equal(out.right_option, undefined);
+  // "resolution" only contains "solution" as letters; it is display data.
+  assert.deepEqual(out.config, { items: [{ id: "a" }], resolution: "1920 × 1080" });
+});

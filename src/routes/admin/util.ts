@@ -8,8 +8,11 @@ export function patchOf<T extends z.ZodObject>(schema: T) {
 
 export const idParams = <K extends string>(key: K) => ({ params: z.object({ [key]: idParam } as Record<K, typeof idParam>) });
 
-const noNul = (v: string) => !v.includes("\u0000");
+// NUL and lone surrogates (\ud800) both make Postgres reject the write
+// (jsonb/text), which surfaced as a 500; refuse them as 400 input instead.
+export const cleanText = (v: string) => !v.includes("\u0000") && v.isWellFormed();
+const cleanMessage = { message: "must not contain NUL characters or lone surrogates" };
 export const text = (max?: number) =>
-  (max ? z.string().trim().min(1).max(max) : z.string().trim().min(1)).refine(noNul, { message: "must not contain NUL characters" });
-export const nullableText = z.string().trim().refine(noNul, { message: "must not contain NUL characters" }).nullable();
+  (max ? z.string().trim().min(1).max(max) : z.string().trim().min(1)).refine(cleanText, cleanMessage);
+export const nullableText = z.string().trim().refine(cleanText, cleanMessage).nullable();
 export const int32 = z.number().int().min(-2_147_483_648).max(2_147_483_647);

@@ -8,7 +8,7 @@ import { prisma } from "../../lib/prisma";
 import { sendResponse } from "../../lib/response";
 import { idParam } from "../../lib/schema";
 import { getValid, validate } from "../../middlewares/validate";
-import { idParams, nullableText, patchOf, text } from "./util";
+import { cleanText, idParams, nullableText, patchOf, text } from "./util";
 
 export const adminOtherRouter = Router();
 
@@ -106,8 +106,8 @@ adminOtherRouter.get("/reports/summary", async (_req, res) => {
 const listAudit = {
   query: paginationQuery.extend({
     actorUserId: idParam.optional(),
-    action: z.string().max(100).optional(),
-    targetType: z.string().max(50).optional(),
+    action: z.string().max(100).refine(cleanText).optional(),
+    targetType: z.string().max(50).refine(cleanText).optional(),
   }),
 };
 adminOtherRouter.get("/audit-logs", validate(listAudit), async (req, res) => {

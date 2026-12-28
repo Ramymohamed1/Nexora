@@ -2424,6 +2424,7 @@ components:
         - code
         - title_ar
         - title_en
+      description: 'Lesson content_json/media authoring is not supported: sending content_json, media, lesson_media, contentJson or lessonMedia is refused with 400, never silently dropped.'
     UpsertActivityRequest:
       type: object
       properties:

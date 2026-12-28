@@ -27,12 +27,30 @@ const HIDDEN_ANYWHERE = new Set([
   "hidden_fault", "planted_problems", "excluded", "check", "points_to_fault", "boot_order_first",
 ]);
 
+// Answer keys under names nobody listed yet (answers, correctAnswer,
+// answer_key, right_option, config.isCorrect, assets[].brief_en, ...).
+// Token-based, so a legitimate key like "resolution" (contains "solution"
+// as letters) is not stripped. Illustration briefs are internal authoring
+// notes: the seeded drag-and-label briefs enumerate the targets in answer
+// order, so a brief is the answer key in prose.
+const HIDDEN_TOKENS = new Set(["answer", "answers", "correct", "solution", "brief"]);
+function isHiddenKey(k: string): boolean {
+  if (HIDDEN_ANYWHERE.has(k)) return true;
+  const tokens = k
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .toLowerCase()
+    .split(/[^a-z]+/)
+    .filter(Boolean);
+  if (tokens.some((t) => HIDDEN_TOKENS.has(t))) return true;
+  return tokens[0] === "right" && (tokens[1] === "option" || tokens[1] === "choice");
+}
+
 function strip(value: unknown, parentKey = ""): unknown {
   if (Array.isArray(value)) return value.map((v) => strip(v, parentKey));
   if (value && typeof value === "object") {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) {
-      if (HIDDEN_ANYWHERE.has(k)) continue;
+      if (isHiddenKey(k)) continue;
       // tradeoff statements: "kind" (advantage / disadvantage) is the answer
       if (k === "kind" && parentKey === "statements") continue;
       if (k === "ok" && parentKey === "readings") continue;
@@ -52,5 +70,5 @@ export function publicPayload(payload: unknown): Record<string, unknown> | null 
   return strip(top) as Record<string, unknown>;
 }
 
-/** Keys that must never reach the app. */
-export const ANSWER_KEYS = [...HIDDEN_ANYWHERE, "explanation_ar", "explanation_en", "success_criteria", "scoring"];
+/** Keys that must never reach the app (plus any answer/correct/solution/brief token key). */
+export const ANSWER_KEYS = [...HIDDEN_ANYWHERE, "explanation_ar", "explanation_en", "success_criteria", "scoring", "brief", "brief_ar", "brief_en"];

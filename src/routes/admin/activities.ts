@@ -13,24 +13,24 @@ import { sendResponse } from "../../lib/response";
 import { idParam } from "../../lib/schema";
 import { activitySelect } from "../../lib/serialize";
 import { getValid, validate } from "../../middlewares/validate";
-import { idParams, int32, patchOf, text } from "./util";
+import { cleanText, idParams, int32, patchOf, text } from "./util";
 import { queryBool } from "../../lib/enums";
 import { normaliseTriggerRef } from "../../lib/triggerRef";
 
 export const adminActivitiesRouter = Router();
 
-/** Iterative NUL + depth scan: JSON.stringify escapes NUL, and a recursive
+/** Iterative NUL/surrogate + depth scan: JSON.stringify escapes NUL, and a recursive
  * scan would stack-overflow (500) on a deeply nested payload. */
 function payloadProblem(v: unknown): string | null {
   const stack: { v: unknown; depth: number }[] = [{ v, depth: 0 }];
   while (stack.length) {
     const { v: cur, depth } = stack.pop()!;
     if (depth > 32) return "payload_json is nested too deeply (max 32 levels)";
-    if (typeof cur === "string" && cur.includes("\u0000")) return "must not contain NUL characters";
+    if (typeof cur === "string" && !cleanText(cur)) return "must not contain NUL characters or lone surrogates";
     if (Array.isArray(cur)) for (const x of cur) stack.push({ v: x, depth: depth + 1 });
     else if (cur && typeof cur === "object")
       for (const [k, val] of Object.entries(cur as Record<string, unknown>)) {
-        if (k.includes("\u0000")) return "must not contain NUL characters";
+        if (!cleanText(k)) return "must not contain NUL characters or lone surrogates";
         stack.push({ v: val, depth: depth + 1 });
       }
   }
@@ -44,7 +44,7 @@ const activityFields = z.object({
   skill_id: idParam,
   type: ActivityType,
   question_set: QuestionSet,
-  simulation_template: z.string().trim().min(1).max(10).refine((v) => !v.includes("\u0000"), { message: "must not contain NUL characters" }).nullable().optional(),
+  simulation_template: z.string().trim().min(1).max(10).refine(cleanText, { message: "must not contain NUL characters or lone surrogates" }).nullable().optional(),
   variant_number: int32.min(1).optional(),
   difficulty: ActivityDifficulty.nullable().optional(),
   title_ar: text(200).nullable().optional(),

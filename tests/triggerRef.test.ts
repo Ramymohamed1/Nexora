@@ -79,3 +79,20 @@ test("correct answer cannot be smuggled under another prefix or bare key", () =>
   assert.ok(normaliseTriggerRef("hypotheses:h1", sim).problem);
   assert.equal(normaliseTriggerRef("hypotheses:h2", sim).ref, "hypotheses:h2");
 });
+
+test("a required step is not a misconception trigger (answer in required_order)", () => {
+  const sim = {
+    config: {
+      palette: [{ id: "s_save" }, { id: "x_delete" }],
+      required_order: ["s_save"],
+    },
+  };
+  assert.ok(normaliseTriggerRef("palette:s_save", sim).problem);
+  assert.equal(normaliseTriggerRef("palette:x_delete", sim).ref, "palette:x_delete");
+  const labelled = { config: { palette: [{ id: "t1" }, { id: "t9" }], answer: { lbl_desktop: "t1" } } };
+  assert.ok(normaliseTriggerRef("palette:t1", labelled).problem);
+  assert.equal(normaliseTriggerRef("palette:t9", labelled).ref, "palette:t9");
+  // Correct option smuggled through wrong_actions is still the answer.
+  const smuggled = { options: [{ id: "a", correct: true }], wrong_actions: [{ id: "a" }] };
+  assert.ok(normaliseTriggerRef("action:a", smuggled).problem);
+});
