@@ -15,3 +15,15 @@ test("answer-like nested fields never reach students", () => {
   assert.equal(out.boot_order_first, undefined);
   assert.equal(out.options[0].correct, undefined);
 });
+
+test("config.answer and config.scoring never reach students", () => {
+  const out = publicPayload({
+    stem_en: "?",
+    config: { items: [{ id: "a" }], answer: { a: 1 }, scoring: { pass: 6 }, correct_answer: "a", correct_order: ["a"] },
+    correct_option_id: "a",
+    solution: "a",
+  }) as any;
+  assert.deepEqual(out.config, { items: [{ id: "a" }] });
+  assert.equal(out.correct_option_id, undefined);
+  assert.equal(out.solution, undefined);
+});

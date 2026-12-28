@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   activityPayloadProblems,
@@ -195,7 +196,7 @@ test("options need unique non-empty ids and must be objects", () => {
 });
 
 test("quiz set requires a gradable type", () => {
-  for (const type of ["practical_task", "simulation", "mission_step"]) {
+  for (const type of ["simulation", "mission_step"]) {
     const problems = activityPublishProblems({
       type, question_set: "quiz", simulation_template: "t",
       payload_json: { instructions_en: "Do", success_criteria_en: "Done", config: { a: 1 }, scoring: { b: 2 } },
@@ -203,4 +204,45 @@ test("quiz set requires a gradable type", () => {
     assert.ok(problems.some((p) => /gradable type/.test(p.message)), type);
   }
   assert.deepEqual(activityPublishProblems(singleChoice([option("a", false), option("b", true)])), []);
+});
+
+test("every seeded activity passes the publish rules (seed vs publish rules)", () => {
+  const sql = readFileSync("prisma/seeds/03_hardware_activities.sql", "utf8");
+  const marker = "INSERT INTO activities (id, lesson_id, skill_id, type, question_set, simulation_template, variant_number, difficulty, title_ar, title_en, is_published, payload_json) OVERRIDING SYSTEM VALUE VALUES";
+  const body = sql.slice(sql.indexOf(marker) + marker.length);
+  const rows: string[][] = [];
+  let i = 0;
+  while (i < body.length && !body.startsWith("ON CONFLICT", i) && body[i] !== ";") {
+    if (body[i] !== "(") { i++; continue; }
+    i++;
+    const fields: string[] = [];
+    let cur = "", inStr = false;
+    while (i < body.length) {
+      const c = body[i];
+      if (inStr) {
+        if (c === "'") {
+          if (body[i + 1] === "'") { cur += "'"; i += 2; continue; }
+          inStr = false; i++; continue;
+        }
+        cur += c; i++; continue;
+      }
+      if (c === "'") { inStr = true; i++; continue; }
+      if (c === ",") { fields.push(cur.trim()); cur = ""; i++; continue; }
+      if (c === ")") { fields.push(cur.trim()); i++; break; }
+      cur += c; i++;
+    }
+    rows.push(fields);
+  }
+  assert.equal(rows.length, 388);
+  const failures: string[] = [];
+  for (const r of rows) {
+    const problems = activityPublishProblems({
+      type: r[3],
+      question_set: r[4],
+      simulation_template: r[5] === "NULL" ? null : r[5],
+      payload_json: JSON.parse(r[11].replace(/::jsonb$/, "")),
+    });
+    if (problems.length) failures.push(`activity ${r[0]} (${r[3]}/${r[4]}): ${problems.map((p) => p.message).join("; ")}`);
+  }
+  assert.deepEqual(failures, []);
 });

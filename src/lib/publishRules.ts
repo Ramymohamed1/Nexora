@@ -108,14 +108,15 @@ export function activityPublishProblems(activity: ActivityForPublish): Problem[]
   if (activity.type === "simulation" && !filled(activity.simulation_template)) {
     problems.push({ field: "simulation_template", message: "required when type = simulation" });
   }
-  // A quiz/diagnostic/challenge question must be auto-gradable: practical
-  // tasks, simulations and mission steps are worked on, not answered, so
-  // they cannot carry a quiz score.
-  const GRADABLE_QUIZ_TYPES = new Set(["single_choice", "multiple_select", "true_false", "scenario", "troubleshooting"]);
+  // A quiz/diagnostic/challenge question must be gradable. A practical task
+  // is gradable against its success criteria (the seed ships 22 of them in
+  // the quiz set, and they must stay editable); simulations and mission
+  // steps are worked on, not answered, so they cannot carry a quiz score.
+  const GRADABLE_QUIZ_TYPES = new Set(["single_choice", "multiple_select", "true_false", "scenario", "troubleshooting", "practical_task"]);
   if (["quiz", "diagnostic", "challenge"].includes(activity.question_set) && !GRADABLE_QUIZ_TYPES.has(activity.type)) {
     problems.push({
       field: "type",
-      message: `a ${activity.question_set} question must be a gradable type (single_choice, multiple_select, true_false, scenario, troubleshooting), not ${activity.type}`,
+      message: `a ${activity.question_set} question must be a gradable type (single_choice, multiple_select, true_false, scenario, troubleshooting, practical_task), not ${activity.type}`,
     });
   }
   if (activity.question_set === "quiz" || activity.question_set === "diagnostic" || activity.question_set === "challenge") {

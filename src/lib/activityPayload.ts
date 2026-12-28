@@ -19,6 +19,9 @@ const TOP_LEVEL_HIDDEN = new Set([
 const HIDDEN_ANYWHERE = new Set([
   "correct", "is_correct", "safe", "misconception",
   "answer", "also_accept", "answer_total_egp",
+  // Answer keys under non-standard names, incl. config.answer / config.scoring.
+  "correct_answer", "correct_option_id", "correctOptionId", "answerKey",
+  "solution", "expected_answer", "grading", "correct_order", "scoring",
   "required_order", "flexible_pairs", "goal_checks",
   "required_links", "forbidden_links", "interchangeable_links",
   "hidden_fault", "planted_problems", "excluded", "check", "points_to_fault", "boot_order_first",
