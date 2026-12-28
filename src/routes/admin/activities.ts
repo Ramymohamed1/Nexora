@@ -13,7 +13,7 @@ import { sendResponse } from "../../lib/response";
 import { idParam } from "../../lib/schema";
 import { activitySelect } from "../../lib/serialize";
 import { getValid, validate } from "../../middlewares/validate";
-import { cleanText, idParams, int32, patchOf, text } from "./util";
+import { bodyId, cleanText, idParams, int32, patchOf, text } from "./util";
 import { queryBool } from "../../lib/enums";
 import { normaliseTriggerRef } from "../../lib/triggerRef";
 
@@ -27,6 +27,8 @@ function payloadProblem(v: unknown): string | null {
     const { v: cur, depth } = stack.pop()!;
     if (depth > 32) return "payload_json is nested too deeply (max 32 levels)";
     if (typeof cur === "string" && !cleanText(cur)) return "must not contain NUL characters or lone surrogates";
+    // 1e400 parses to Infinity, which jsonb would silently store as null.
+    if (typeof cur === "number" && !Number.isFinite(cur)) return "numbers must be finite";
     if (Array.isArray(cur)) for (const x of cur) stack.push({ v: x, depth: depth + 1 });
     else if (cur && typeof cur === "object")
       for (const [k, val] of Object.entries(cur as Record<string, unknown>)) {
@@ -39,9 +41,10 @@ function payloadProblem(v: unknown): string | null {
 
 /* ───────────────────────── Activities (full payload, with the answer key) ───────────────────────── */
 
-const activityFields = z.object({
-  lesson_id: idParam.nullable().optional(),
-  skill_id: idParam,
+// Strict: a misspelt or unsupported field (media, content_json, payload) is a 400, never a silent no-op.
+const activityFields = z.strictObject({
+  lesson_id: bodyId.nullable().optional(),
+  skill_id: bodyId,
   type: ActivityType,
   question_set: QuestionSet,
   simulation_template: z.string().trim().min(1).max(10).refine(cleanText, { message: "must not contain NUL characters or lone surrogates" }).nullable().optional(),
@@ -283,7 +286,7 @@ adminActivitiesRouter.put("/activities/:activityId/hints", validate(setHints), a
 // PUT /admin/activities/:activityId/misconceptions  (replaces the mappings; trigger_ref = wrong option or action id)
 const setMappings = {
   ...activityParams,
-  body: z.object({ mappings: z.array(z.object({ misconception_id: idParam, trigger_ref: text(100) })) }),
+  body: z.object({ mappings: z.array(z.object({ misconception_id: bodyId, trigger_ref: text(100) })) }),
 };
 adminActivitiesRouter.put("/activities/:activityId/misconceptions", validate(setMappings), async (req, res) => {
   const { params, body } = getValid(req, setMappings);
@@ -324,8 +327,8 @@ adminActivitiesRouter.put("/activities/:activityId/misconceptions", validate(set
 
 /* ───────────────────────── Misconceptions ───────────────────────── */
 
-const misconceptionBody = z.object({
-  skill_id: idParam,
+const misconceptionBody = z.strictObject({
+  skill_id: bodyId,
   code: text(50),
   description_ar: text(),
   description_en: text(),

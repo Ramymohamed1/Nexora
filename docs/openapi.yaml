@@ -2268,6 +2268,7 @@ components:
         - code
         - title_ar
         - title_en
+      additionalProperties: false
     UpsertCompetencyRequest:
       type: object
       properties:
@@ -2286,6 +2287,7 @@ components:
         - domain_id
         - title_ar
         - title_en
+      additionalProperties: false
     UpsertSkillRequest:
       type: object
       properties:
@@ -2310,9 +2312,13 @@ components:
             - string
             - 'null'
         age_band:
-          $ref: '#/components/schemas/SkillAgeBand'
+          anyOf:
+            - $ref: '#/components/schemas/SkillAgeBand'
+            - type: 'null'
         difficulty_level:
-          $ref: '#/components/schemas/SkillDifficulty'
+          anyOf:
+            - $ref: '#/components/schemas/SkillDifficulty'
+            - type: 'null'
         bkt_p_init:
           type: number
           minimum: 0
@@ -2338,6 +2344,7 @@ components:
         - code
         - title_ar
         - title_en
+      additionalProperties: false
     SetPrerequisitesRequest:
       type: object
       properties:
@@ -2425,6 +2432,7 @@ components:
         - title_ar
         - title_en
       description: 'Lesson content_json/media authoring is not supported: sending content_json, media, lesson_media, contentJson or lessonMedia is refused with 400, never silently dropped.'
+      additionalProperties: false
     UpsertActivityRequest:
       type: object
       properties:
@@ -2445,14 +2453,18 @@ components:
         question_set:
           $ref: '#/components/schemas/QuestionSet'
         simulation_template:
-          type: string
+          type:
+            - string
+            - 'null'
           maxLength: 10
           description: Required when type = simulation
         variant_number:
           type: integer
           minimum: 1
         difficulty:
-          $ref: '#/components/schemas/ActivityDifficulty'
+          anyOf:
+            - $ref: '#/components/schemas/ActivityDifficulty'
+            - type: 'null'
         title_ar:
           type:
             - string
@@ -2471,6 +2483,7 @@ components:
         - type
         - question_set
       description: lesson_id may be null only when question_set is diagnostic or challenge. A quiz/diagnostic/challenge activity must use a gradable type.
+      additionalProperties: false
     UpsertHintsRequest:
       type: object
       properties:
@@ -2514,6 +2527,7 @@ components:
         - code
         - description_ar
         - description_en
+      additionalProperties: false
     SetActivityMisconceptionsRequest:
       type: object
       properties:
@@ -2607,6 +2621,217 @@ components:
         - target_id
         - details_json
         - created_at
+    PatchDomainRequest:
+      type: object
+      properties:
+        code:
+          type: string
+          maxLength: 50
+        title_ar:
+          type: string
+        title_en:
+          type: string
+        order_index:
+          type: integer
+      additionalProperties: false
+      minProperties: 1
+    PatchCompetencyRequest:
+      type: object
+      properties:
+        domain_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        title_ar:
+          type: string
+        title_en:
+          type: string
+        order_index:
+          type: integer
+      additionalProperties: false
+      minProperties: 1
+    PatchSkillRequest:
+      type: object
+      properties:
+        competency_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        code:
+          type: string
+          maxLength: 20
+        title_ar:
+          type: string
+        title_en:
+          type: string
+        description_ar:
+          type:
+            - string
+            - 'null'
+        description_en:
+          type:
+            - string
+            - 'null'
+        age_band:
+          anyOf:
+            - $ref: '#/components/schemas/SkillAgeBand'
+            - type: 'null'
+        difficulty_level:
+          anyOf:
+            - $ref: '#/components/schemas/SkillDifficulty'
+            - type: 'null'
+        bkt_p_init:
+          type: number
+          minimum: 0
+          maximum: 1
+        bkt_p_learn:
+          type: number
+          minimum: 0
+          maximum: 1
+        bkt_p_guess:
+          type: number
+          minimum: 0
+          maximum: 1
+        bkt_p_slip:
+          type: number
+          minimum: 0
+          maximum: 1
+        is_mvp:
+          type: boolean
+        is_published:
+          type: boolean
+      additionalProperties: false
+      minProperties: 1
+    PatchLessonRequest:
+      type: object
+      properties:
+        domain_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        unit:
+          type: string
+          maxLength: 10
+        code:
+          type: string
+          maxLength: 20
+        title_ar:
+          type: string
+        title_en:
+          type: string
+        objectives_ar:
+          type:
+            - string
+            - 'null'
+        objectives_en:
+          type:
+            - string
+            - 'null'
+        content_ar:
+          type:
+            - string
+            - 'null'
+        content_en:
+          type:
+            - string
+            - 'null'
+        is_premium:
+          type: boolean
+        is_published:
+          type: boolean
+        order_index:
+          type: integer
+        skills:
+          type: array
+          items:
+            type: object
+            properties:
+              skill_id:
+                type: integer
+                format: int32
+                minimum: 1
+                example: 1
+              role_in_lesson:
+                $ref: '#/components/schemas/LessonSkillRole'
+              weight:
+                type: number
+                minimum: 0
+                maximum: 1
+            required:
+              - skill_id
+              - role_in_lesson
+              - weight
+      description: 'Lesson content_json/media authoring is not supported: sending content_json, media, lesson_media, contentJson or lessonMedia is refused with 400, never silently dropped.'
+      additionalProperties: false
+      minProperties: 1
+    PatchActivityRequest:
+      type: object
+      properties:
+        lesson_id:
+          type:
+            - integer
+            - 'null'
+          format: int32
+          minimum: 1
+          example: 1
+        skill_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        type:
+          $ref: '#/components/schemas/ActivityType'
+        question_set:
+          $ref: '#/components/schemas/QuestionSet'
+        simulation_template:
+          type:
+            - string
+            - 'null'
+          maxLength: 10
+          description: Required when type = simulation
+        variant_number:
+          type: integer
+          minimum: 1
+        difficulty:
+          anyOf:
+            - $ref: '#/components/schemas/ActivityDifficulty'
+            - type: 'null'
+        title_ar:
+          type:
+            - string
+            - 'null'
+        title_en:
+          type:
+            - string
+            - 'null'
+        is_published:
+          type: boolean
+        payload_json:
+          type: object
+          additionalProperties: true
+      description: lesson_id may be null only when question_set is diagnostic or challenge. A quiz/diagnostic/challenge activity must use a gradable type.
+      additionalProperties: false
+      minProperties: 1
+    PatchMisconceptionRequest:
+      type: object
+      properties:
+        skill_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        code:
+          type: string
+          maxLength: 50
+        description_ar:
+          type: string
+        description_en:
+          type: string
+      additionalProperties: false
+      minProperties: 1
 paths:
   /health:
     get:
@@ -7520,7 +7745,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/UpsertDomainRequest'
+              $ref: '#/components/schemas/PatchDomainRequest'
       responses:
         '200':
           description: Success
@@ -7577,6 +7802,16 @@ paths:
                 success: false
                 message: Resource not found
                 code: NOT_FOUND
+        '409':
+          description: Duplicate code
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Duplicate code
+                code: VALIDATION_ERROR
     delete:
       tags:
         - Admin
@@ -7749,7 +7984,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/UpsertCompetencyRequest'
+              $ref: '#/components/schemas/PatchCompetencyRequest'
       responses:
         '200':
           description: Success
@@ -8147,7 +8382,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/UpsertSkillRequest'
+              $ref: '#/components/schemas/PatchSkillRequest'
       responses:
         '200':
           description: Success
@@ -8205,14 +8440,14 @@ paths:
                 message: Resource not found
                 code: NOT_FOUND
         '409':
-          description: Published skills require this skill
+          description: Published skills require this skill, or duplicate code
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Published skills require this skill
+                message: Published skills require this skill, or duplicate code
                 code: VALIDATION_ERROR
         '422':
           description: Skill is not publishable
@@ -8788,7 +9023,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/UpsertLessonRequest'
+              $ref: '#/components/schemas/PatchLessonRequest'
       responses:
         '200':
           description: Success
@@ -8846,14 +9081,14 @@ paths:
                 message: Resource not found
                 code: NOT_FOUND
         '409':
-          description: Change would break the published lesson or strand a published skill
+          description: Change would break the published lesson or strand a published skill, or duplicate code
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Change would break the published lesson or strand a published skill
+                message: Change would break the published lesson or strand a published skill, or duplicate code
                 code: VALIDATION_ERROR
         '422':
           description: LESSON_NOT_PUBLISHABLE
@@ -9386,7 +9621,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/UpsertActivityRequest'
+              $ref: '#/components/schemas/PatchActivityRequest'
       responses:
         '200':
           description: Success
@@ -9908,7 +10143,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/UpsertMisconceptionRequest'
+              $ref: '#/components/schemas/PatchMisconceptionRequest'
       responses:
         '200':
           description: Success

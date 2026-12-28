@@ -21,6 +21,8 @@ const asList = (value: unknown): unknown[] => (Array.isArray(value) ? value : []
 const PROMPT_KEYS = ["stem_en", "stem_ar", "instructions_en", "instructions_ar", "task_en", "task_ar"];
 /** Types that are graded from a simulation config rather than from options. */
 const SIMULATION_TYPES = new Set(["simulation", "troubleshooting", "mission_step"]);
+/** Types a student answers by picking an option; a config cannot stand in for the options. */
+const CHOICE_TYPES = new Set(["single_choice", "multiple_select", "true_false"]);
 /**
  * What is wrong with one activity's payload, judged by its type. Empty when a student could answer it
  * and the server could grade the answer.
@@ -55,6 +57,9 @@ export function activityPayloadProblems(type: string, payload: unknown): Problem
     if (options.length < 2) {
       problems.push({ field: "payload_json.options", message: `a ${type} needs at least two options` });
     }
+    if (type === "true_false" && options.length > 2) {
+      problems.push({ field: "payload_json.options", message: "a true_false needs exactly two options" });
+    }
     const withoutText = options.filter((option) => !filled(option.text_en) && !filled(option.text_ar));
     if (withoutText.length > 0) {
       problems.push({ field: "payload_json.options", message: `${withoutText.length} option(s) have no text` });
@@ -69,6 +74,8 @@ export function activityPayloadProblems(type: string, payload: unknown): Problem
     if (type === "multiple_select" && correct.length === options.length && options.length > 1) {
       problems.push({ field: "payload_json.options", message: "every option is marked correct, which is not a question" });
     }
+  } else if (CHOICE_TYPES.has(type)) {
+    problems.push({ field: "payload_json.options", message: `a ${type} needs at least two options` });
   } else if (hasConfig || SIMULATION_TYPES.has(type)) {
     if (!hasConfig) {
       problems.push({ field: "payload_json.config", message: `a ${type} needs a config, which is what the student works on` });

@@ -33,9 +33,25 @@ const HIDDEN_ANYWHERE = new Set([
 // as letters) is not stripped. Illustration briefs are internal authoring
 // notes: the seeded drag-and-label briefs enumerate the targets in answer
 // order, so a brief is the answer key in prose.
-const HIDDEN_TOKENS = new Set(["answer", "answers", "correct", "solution", "brief"]);
+const HIDDEN_TOKENS = new Set([
+  "answer", "answers", "correct", "solution", "solutions", "brief", "briefs",
+  "explanation", "explanations", "feedback", "misconception", "misconceptions",
+  "scoring", "grading",
+]);
+
+/** Spelling-insensitive key: requiredOrder, Required_Order and required-order are one name. */
+export const compactKey = (k: string): string => k.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+// The payload is free-form, so a name hidden at one depth or in one spelling is hidden in all.
+const HIDDEN_COMPACT = new Set([
+  ...HIDDEN_ANYWHERE,
+  "success_criteria", "success_criteria_ar", "success_criteria_en",
+  "wrong_actions", "is_safe",
+].map(compactKey));
+const TOP_LEVEL_COMPACT = new Set([...TOP_LEVEL_HIDDEN].map(compactKey));
+
 function isHiddenKey(k: string): boolean {
-  if (HIDDEN_ANYWHERE.has(k)) return true;
+  if (HIDDEN_COMPACT.has(compactKey(k))) return true;
   const tokens = k
     .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
     .toLowerCase()
@@ -52,8 +68,8 @@ function strip(value: unknown, parentKey = ""): unknown {
     for (const [k, v] of Object.entries(value)) {
       if (isHiddenKey(k)) continue;
       // tradeoff statements: "kind" (advantage / disadvantage) is the answer
-      if (k === "kind" && parentKey === "statements") continue;
-      if (k === "ok" && parentKey === "readings") continue;
+      if (compactKey(k) === "kind" && compactKey(parentKey) === "statements") continue;
+      if (compactKey(k) === "ok" && compactKey(parentKey) === "readings") continue;
       out[k] = strip(v, k);
     }
     return out;
@@ -65,7 +81,7 @@ export function publicPayload(payload: unknown): Record<string, unknown> | null 
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
   const top: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(payload)) {
-    if (!TOP_LEVEL_HIDDEN.has(k)) top[k] = v;
+    if (!TOP_LEVEL_COMPACT.has(compactKey(k))) top[k] = v;
   }
   return strip(top) as Record<string, unknown>;
 }

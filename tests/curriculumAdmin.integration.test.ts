@@ -584,3 +584,109 @@ test("learner-data guards each refuse on their own (mutation coverage)", { skip:
     title_en: "Lesson", lessonMedia: [],
   })).status, 400);
 });
+
+/** A domain, competency and skill of their own for one test. */
+async function scaffold(tag: string) {
+  const code = `${tag}${suffix}`;
+  const domain = (await req("POST", "/admin/domains", adminToken, { code, title_ar: "a", title_en: "a" })).json.data.id;
+  const comp = (await req("POST", "/admin/competencies", adminToken, { domain_id: domain, title_ar: "a", title_en: "a" })).json.data.id;
+  const newSkill = async (n: string) =>
+    (await req("POST", "/admin/skills", adminToken, { competency_id: comp, code: `${code}${n}`, title_ar: "a", title_en: "a" })).json.data.id as number;
+  const newLesson = async (n: string, skills: number[], extra: object = {}) =>
+    (await req("POST", "/admin/lessons", adminToken, {
+      domain_id: domain, unit: "1", code: `${code}${n}`, title_ar: "a", title_en: "a", content_en: "x",
+      skills: skills.map((skill_id) => ({ skill_id, role_in_lesson: "primary", weight: 1 })), ...extra,
+    })).json.data.id as number;
+  return { code, domain, comp, newSkill, newLesson };
+}
+const practicalPayload = { task_en: "t", success_criteria: "s" };
+const addActivity = async (body: object) => {
+  const res = await req("POST", "/admin/activities", adminToken, { is_published: true, ...body });
+  assert.equal(res.status, 201, JSON.stringify(res.json));
+  return res.json.data.id as number;
+};
+const completeLesson = async (lesson_id: number, skill_id: number) => ({
+  quiz: await addActivity({ lesson_id, skill_id, type: "single_choice", question_set: "quiz", payload_json: quizPayload }),
+  practical: await addActivity({ lesson_id, skill_id, type: "practical_task", question_set: "activity", payload_json: practicalPayload }),
+});
+
+test("publish invariants survive every kind of later change", { skip: !enabled }, async () => {
+  const s = await scaffold("INV");
+  const skill = await s.newSkill("a");
+  const mappedOnly = await s.newSkill("b");
+  const lesson = await s.newLesson("L", [skill, mappedOnly]);
+  const draft = await s.newLesson("M", []);
+  const { quiz } = await completeLesson(lesson, skill);
+  assert.equal((await req("POST", `/admin/lessons/${lesson}/publish`, adminToken)).status, 200);
+  for (const id of [skill, mappedOnly]) {
+    assert.equal((await req("PATCH", `/admin/skills/${id}`, adminToken, { is_published: true })).status, 200);
+  }
+  const patch = (path: string, body: object) => req("PATCH", path, adminToken, body);
+  assert.equal((await patch(`/admin/lessons/${lesson}`, { content_en: null })).status, 409);
+  assert.equal((await patch(`/admin/lessons/${lesson}`, { skills: [{ skill_id: skill, role_in_lesson: "primary", weight: 1 }] })).status, 409);
+  assert.equal((await patch(`/admin/activities/${quiz}`, { lesson_id: draft })).status, 409);
+  assert.equal((await req("DELETE", `/admin/activities/${quiz}`, adminToken)).status, 409);
+
+  // A skill taught only by one standalone activity keeps it: no delete, unpublish or move.
+  const lone = await s.newSkill("c");
+  const only = await addActivity({ skill_id: lone, type: "single_choice", question_set: "diagnostic", payload_json: quizPayload });
+  assert.equal((await patch(`/admin/skills/${lone}`, { is_published: true })).status, 200);
+  assert.equal((await req("DELETE", `/admin/activities/${only}`, adminToken)).status, 409);
+  assert.equal((await patch(`/admin/activities/${only}`, { is_published: false })).status, 409);
+  assert.equal((await patch(`/admin/activities/${only}`, { skill_id: skill })).status, 409);
+
+  // Legacy data: a published lesson without activities is its skill's only content.
+  const legacy = await s.newSkill("d");
+  const bare = await s.newLesson("N", [legacy]);
+  await prisma.lesson.update({ where: { id: bare }, data: { is_published: true } });
+  await prisma.skills.update({ where: { id: legacy }, data: { is_published: true } });
+  assert.equal((await req("DELETE", `/admin/lessons/${bare}`, adminToken)).status, 409);
+});
+
+test("create rules, premium visibility and refused input", { skip: !enabled }, async () => {
+  const s = await scaffold("INP");
+  const skill = await s.newSkill("a");
+  const skillBody = { competency_id: s.comp, code: `${s.code}p`, title_ar: "a", title_en: "a" };
+  assert.equal((await req("POST", "/admin/skills", adminToken, { ...skillBody, is_published: true })).status, 422);
+  const lessonBody = { domain_id: s.domain, unit: "1", code: `${s.code}L`, title_ar: "a", title_en: "a" };
+  const published = await req("POST", "/admin/lessons", adminToken, { ...lessonBody, is_published: true });
+  assert.equal(published.status, 422);
+  assert.equal(published.json.code, "LESSON_NOT_PUBLISHABLE");
+
+  const prerequisite = await s.newSkill("b");
+  const dup = { prerequisite_skill_id: prerequisite, requirement_type: "required" };
+  assert.equal((await req("PUT", `/admin/skills/${skill}/prerequisites`, adminToken, { prerequisites: [dup, dup] })).status, 400);
+
+  const base = { skill_id: skill, type: "single_choice", question_set: "diagnostic", payload_json: quizPayload };
+  assert.equal((await req("POST", "/admin/activities", adminToken, { ...base, question_set: "practice" })).status, 422);
+  assert.equal((await req("POST", "/admin/activities", adminToken, { ...base, type: "simulation" })).status, 422);
+
+  // Unknown or unsupported fields are refused, never dropped.
+  for (const key of ["Content_JSON", "ContentJson", "content", "videos", "isPublished"]) {
+    assert.equal((await req("POST", "/admin/lessons", adminToken, { ...lessonBody, [key]: "x" })).status, 400, key);
+  }
+  for (const key of ["media", "content_json", "payload"]) {
+    assert.equal((await req("POST", "/admin/activities", adminToken, { ...base, [key]: {} })).status, 400, key);
+  }
+  assert.equal((await req("PATCH", `/admin/skills/${skill}`, adminToken, { title_en: "b", isPublished: false })).status, 400);
+  const lesson = await s.newLesson("P", [skill], { is_premium: true });
+  assert.equal((await req("PATCH", `/admin/lessons/${lesson}`, adminToken, { title_en: "b", Media: [] })).status, 400);
+
+  // No coercion of ids in bodies, and no silent Infinity -> null.
+  for (const domain_id of [true, [s.domain]]) {
+    assert.equal((await req("POST", "/admin/competencies", adminToken, { domain_id, title_ar: "a", title_en: "a" })).status, 400);
+  }
+  const infinite = await fetch(`${base_url()}/admin/activities`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${adminToken}` },
+    body: `{"skill_id":${skill},"type":"single_choice","question_set":"diagnostic","payload_json":{"x":1e400}}`,
+  });
+  assert.equal(infinite.status, 400);
+
+  const { quiz } = await completeLesson(lesson, skill);
+  assert.equal((await req("POST", `/admin/lessons/${lesson}/publish`, adminToken)).status, 200);
+  const locked = await req("GET", `/activities/${quiz}`, studentToken);
+  assert.equal(locked.status, 403);
+  assert.equal(locked.json.code, "PREMIUM_REQUIRED");
+});
+const base_url = () => `${base}/api/v1`;

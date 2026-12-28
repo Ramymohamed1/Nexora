@@ -13,13 +13,13 @@ import { assertPublishedLessonValid, assertPublishedSkillValid, assertSkillsOfLe
 import { idParam } from "../../lib/schema";
 import { lessonDetailSelect, lessonSelect, num, prereqSelect, skillSelect, toLesson, withPrerequisites } from "../../lib/serialize";
 import { getValid, validate } from "../../middlewares/validate";
-import { idParams, int32, nullableText, patchOf, text } from "./util";
+import { bodyId, idParams, int32, nullableText, patchOf, text } from "./util";
 
 export const adminCurriculumRouter = Router();
 
 /* ───────────────────────── Domains ───────────────────────── */
 
-const domainBody = z.object({
+const domainBody = z.strictObject({
   code: text(50),
   title_ar: text(200),
   title_en: text(200),
@@ -114,8 +114,8 @@ adminCurriculumRouter.delete("/domains/:domainId", validate(domainParams), async
 
 /* ───────────────────────── Competencies ───────────────────────── */
 
-const competencyBody = z.object({
-  domain_id: idParam,
+const competencyBody = z.strictObject({
+  domain_id: bodyId,
   title_ar: text(200),
   title_en: text(200),
   order_index: int32.optional(),
@@ -199,8 +199,8 @@ adminCurriculumRouter.delete("/competencies/:competencyId", validate(competencyP
 /* ───────────────────────── Skills ───────────────────────── */
 
 const prob = z.number().min(0).max(1);
-const skillBody = z.object({
-  competency_id: idParam,
+const skillBody = z.strictObject({
+  competency_id: bodyId,
   code: text(20),
   title_ar: text(200),
   title_en: text(200),
@@ -368,7 +368,7 @@ adminCurriculumRouter.delete("/skills/:skillId", validate(skillParams), async (r
 const setPrereqs = {
   ...skillParams,
   body: z.object({
-    prerequisites: z.array(z.object({ prerequisite_skill_id: idParam, requirement_type: RequirementType })),
+    prerequisites: z.array(z.object({ prerequisite_skill_id: bodyId, requirement_type: RequirementType })),
   }),
 };
 adminCurriculumRouter.put("/skills/:skillId/prerequisites", validate(setPrereqs), async (req, res) => {
@@ -410,11 +410,12 @@ adminCurriculumRouter.put("/skills/:skillId/prerequisites", validate(setPrereqs)
 /* ───────────────────────── Lessons ───────────────────────── */
 
 const lessonSkills = z
-  .array(z.object({ skill_id: idParam, role_in_lesson: LessonSkillRole, weight: z.number().min(0).max(1) }))
+  .array(z.object({ skill_id: bodyId, role_in_lesson: LessonSkillRole, weight: z.number().min(0).max(1) }))
   .refine((a) => new Set(a.map((s) => s.skill_id)).size === a.length, { message: "duplicate skill_id" });
 
-const lessonBody = z.object({
-  domain_id: idParam,
+// Strict: a misspelt or unsupported field is a 400, never a silent no-op.
+const lessonBody = z.strictObject({
+  domain_id: bodyId,
   unit: text(10),
   code: text(20),
   title_ar: text(200),
