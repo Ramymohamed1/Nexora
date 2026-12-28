@@ -343,11 +343,19 @@ test("guards: delete/published/audit, content_json rejection, mapping 500s", { s
   assert.equal(withContent.status, 400);
   assert.equal((await req("PATCH", `/admin/lessons/${ids.lesson}`, adminToken, { media: [] })).status, 400);
 
-  // Quiz set must use a gradable type.
+  // Quiz set must use a gradable type: a simulation is worked on, not
+  // answered, so it is refused even with a complete payload...
+  assert.equal((await req("POST", "/admin/activities", adminToken, {
+    lesson_id: ids.lesson, skill_id: ids.skill, type: "simulation", question_set: "quiz",
+    is_published: true, simulation_template: "drag",
+    payload_json: { instructions_en: "Drag", config: { items: [{ id: "a" }] }, scoring: { pass_threshold: 1 }, success_criteria_en: "Done" },
+  })).status, 422);
+  // ...while a practical task is gradable against its success criteria
+  // (the seed ships 22 of them in the quiz set), so it publishes.
   assert.equal((await req("POST", "/admin/activities", adminToken, {
     lesson_id: ids.lesson, skill_id: ids.skill, type: "practical_task", question_set: "quiz",
     is_published: true, payload_json: { instructions_en: "Do", success_criteria_en: "Done" },
-  })).status, 422);
+  })).status, 201);
 
   // Deeply nested payload is 400, not a stack-overflow 500.
   let deep: any = { stem_en: "x" };
