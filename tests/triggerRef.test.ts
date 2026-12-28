@@ -71,3 +71,11 @@ test("all 308 seeded activities re-save: every seed mapping passes the validator
     assert.equal(r.problem, undefined, `activity ${actId} ref ${ref}: ${r.problem}`);
   }
 });
+
+test("correct answer cannot be smuggled under another prefix or bare key", () => {
+  for (const ref of ["options:a", "option:a", "correct", "correct:a", "stem_en", "stem_en:a", "options:b", "unknown:b", "verify:b"])
+    assert.ok(normaliseTriggerRef(ref, payload).problem, ref);
+  const sim = { hypotheses: [{ id: "h1", correct: true }, { id: "h2" }] };
+  assert.ok(normaliseTriggerRef("hypotheses:h1", sim).problem);
+  assert.equal(normaliseTriggerRef("hypotheses:h2", sim).ref, "hypotheses:h2");
+});

@@ -1033,6 +1033,30 @@ components:
           type: boolean
         is_published:
           type: boolean
+        bkt_p_init:
+          type:
+            - number
+            - 'null'
+          minimum: 0
+          maximum: 1
+        bkt_p_learn:
+          type:
+            - number
+            - 'null'
+          minimum: 0
+          maximum: 1
+        bkt_p_guess:
+          type:
+            - number
+            - 'null'
+          minimum: 0
+          maximum: 1
+        bkt_p_slip:
+          type:
+            - number
+            - 'null'
+          minimum: 0
+          maximum: 1
         prerequisites:
           type: array
           items:
@@ -1375,6 +1399,269 @@ components:
         - code
         - description_ar
         - description_en
+    MisconceptionMapping:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        skill_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        code:
+          type: string
+          maxLength: 50
+        description_ar:
+          type: string
+        description_en:
+          type: string
+        trigger_ref:
+          type: string
+          maxLength: 100
+          description: 'Canonical prefixed trigger: option:<wrongOptionId>, action:<wrongActionId>, targets, or a known payload section such as verify:<id>'
+      required:
+        - id
+        - skill_id
+        - code
+        - description_ar
+        - description_en
+        - trigger_ref
+    AdminActivity:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        lesson_id:
+          type:
+            - integer
+            - 'null'
+          format: int32
+          minimum: 1
+          example: 1
+        skill_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        type:
+          $ref: '#/components/schemas/ActivityType'
+        question_set:
+          $ref: '#/components/schemas/QuestionSet'
+        simulation_template:
+          type:
+            - string
+            - 'null'
+          maxLength: 10
+        variant_number:
+          type: integer
+          minimum: 1
+        difficulty:
+          anyOf:
+            - $ref: '#/components/schemas/ActivityDifficulty'
+            - type: 'null'
+        title_ar:
+          type:
+            - string
+            - 'null'
+        title_en:
+          type:
+            - string
+            - 'null'
+        is_published:
+          type: boolean
+        payload_json:
+          type:
+            - object
+            - 'null'
+          additionalProperties: true
+          description: Full payload including the answer key (admin only).
+        hints:
+          type: array
+          items:
+            $ref: '#/components/schemas/ActivityHint'
+        misconceptions:
+          type: array
+          items:
+            $ref: '#/components/schemas/MisconceptionMapping'
+      required:
+        - id
+        - lesson_id
+        - skill_id
+        - type
+        - question_set
+        - simulation_template
+        - variant_number
+        - difficulty
+        - title_ar
+        - title_en
+        - is_published
+        - payload_json
+        - hints
+        - misconceptions
+    LessonMedia:
+      type: object
+      properties:
+        code:
+          type: string
+        media_type:
+          type: string
+        source:
+          type:
+            - string
+            - 'null'
+        video_role:
+          type:
+            - string
+            - 'null'
+        placement:
+          type:
+            - string
+            - 'null'
+        language:
+          type:
+            - string
+            - 'null'
+        title:
+          type:
+            - string
+            - 'null'
+        channel:
+          type:
+            - string
+            - 'null'
+        url:
+          type:
+            - string
+            - 'null'
+        subtitles_url:
+          type:
+            - string
+            - 'null'
+        has_arabic_subtitles:
+          type: boolean
+        duration_sec:
+          type:
+            - integer
+            - 'null'
+        start_sec:
+          type:
+            - integer
+            - 'null'
+        end_sec:
+          type:
+            - integer
+            - 'null'
+        alt_ar:
+          type:
+            - string
+            - 'null'
+        alt_en:
+          type:
+            - string
+            - 'null'
+        order_index:
+          type: integer
+      required:
+        - code
+        - media_type
+        - has_arabic_subtitles
+        - order_index
+    AdminLessonDetail:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        domain_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        unit:
+          type: string
+          maxLength: 10
+        code:
+          type: string
+          maxLength: 20
+        title_ar:
+          type: string
+        title_en:
+          type: string
+        objectives_ar:
+          type:
+            - string
+            - 'null'
+        objectives_en:
+          type:
+            - string
+            - 'null'
+        content_ar:
+          type:
+            - string
+            - 'null'
+        content_en:
+          type:
+            - string
+            - 'null'
+        is_premium:
+          type: boolean
+        is_published:
+          type: boolean
+        order_index:
+          type: integer
+        skills:
+          type: array
+          items:
+            $ref: '#/components/schemas/LessonSkillMapping'
+        content_json:
+          type:
+            - object
+            - 'null'
+          additionalProperties: true
+        media:
+          type: array
+          items:
+            $ref: '#/components/schemas/LessonMedia'
+        activity_counts:
+          type: object
+          additionalProperties:
+            type: integer
+            minimum: 0
+        publish_problems:
+          type: array
+          items:
+            type: object
+            properties:
+              field:
+                type: string
+              message:
+                type: string
+            required:
+              - field
+              - message
+      required:
+        - id
+        - domain_id
+        - unit
+        - code
+        - title_ar
+        - title_en
+        - is_premium
+        - is_published
+        - order_index
+        - skills
+        - activity_counts
+        - publish_problems
+      description: 'Admin lesson detail. content_json and media are read-only here: authoring them through this API is rejected with 400.'
     DiagnosticSession:
       type: object
       properties:
@@ -2182,7 +2469,7 @@ components:
         - skill_id
         - type
         - question_set
-      description: lesson_id may be null only when question_set is diagnostic or challenge.
+      description: lesson_id may be null only when question_set is diagnostic or challenge. A quiz/diagnostic/challenge activity must use a gradable type.
     UpsertHintsRequest:
       type: object
       properties:
@@ -2242,7 +2529,7 @@ components:
               trigger_ref:
                 type: string
                 maxLength: 100
-                description: Wrong option or action id
+                description: Wrong option/action id, bare or prefixed (option:/action:); normalised to the prefixed form, max 100 chars after normalisation
             required:
               - misconception_id
               - trigger_ref
@@ -8406,7 +8693,7 @@ paths:
     get:
       tags:
         - Admin
-      summary: Get a lesson
+      summary: Get a lesson with content, media, activity counts and publish problems
       operationId: getAdminLessonsByLessonId
       description: 'Allowed roles: admin.'
       x-roles:
@@ -8433,7 +8720,7 @@ paths:
                     type: boolean
                     const: true
                   data:
-                    $ref: '#/components/schemas/Lesson'
+                    $ref: '#/components/schemas/AdminLessonDetail'
                 required:
                   - success
                   - data
@@ -8849,6 +9136,11 @@ paths:
           required: false
           schema:
             $ref: '#/components/schemas/QuestionSet'
+        - name: published
+          in: query
+          required: false
+          schema:
+            type: boolean
         - name: page
           in: query
           required: false
@@ -8941,7 +9233,7 @@ paths:
                     type: boolean
                     const: true
                   data:
-                    $ref: '#/components/schemas/Activity'
+                    $ref: '#/components/schemas/AdminActivity'
                 required:
                   - success
                   - data
@@ -8975,21 +9267,31 @@ paths:
                 success: false
                 message: Not allowed for this role or account status
                 code: FORBIDDEN
-        '422':
-          description: Violates activity rules (simulation_template, lesson_id)
+        '409':
+          description: Change would break a published lesson or strand a published skill
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Violates activity rules (simulation_template, lesson_id)
+                message: Change would break a published lesson or strand a published skill
+                code: VALIDATION_ERROR
+        '422':
+          description: Violates activity rules (simulation_template, lesson_id, gradable quiz type, publishable payload)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Violates activity rules (simulation_template, lesson_id, gradable quiz type, publishable payload)
                 code: VALIDATION_ERROR
   /admin/activities/{activityId}:
     get:
       tags:
         - Admin
-      summary: Get an activity
+      summary: Get an activity with hints and misconception mappings
       operationId: getAdminActivitiesByActivityId
       description: 'Allowed roles: admin.'
       x-roles:
@@ -9016,7 +9318,7 @@ paths:
                     type: boolean
                     const: true
                   data:
-                    $ref: '#/components/schemas/Activity'
+                    $ref: '#/components/schemas/AdminActivity'
                 required:
                   - success
                   - data
@@ -9096,7 +9398,7 @@ paths:
                     type: boolean
                     const: true
                   data:
-                    $ref: '#/components/schemas/Activity'
+                    $ref: '#/components/schemas/AdminActivity'
                 required:
                   - success
                   - data
@@ -9373,7 +9675,7 @@ paths:
                   data:
                     type: array
                     items:
-                      $ref: '#/components/schemas/Misconception'
+                      $ref: '#/components/schemas/MisconceptionMapping'
                 required:
                   - success
                   - data
@@ -9418,14 +9720,14 @@ paths:
                 message: Resource not found
                 code: NOT_FOUND
         '422':
-          description: Mapping skill or trigger_ref is invalid
+          description: trigger_ref is invalid, is the correct answer, or is too long after normalisation
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Mapping skill or trigger_ref is invalid
+                message: trigger_ref is invalid, is the correct answer, or is too long after normalisation
                 code: VALIDATION_ERROR
   /admin/misconceptions:
     get:

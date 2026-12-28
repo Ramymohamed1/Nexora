@@ -193,3 +193,14 @@ test("options need unique non-empty ids and must be objects", () => {
   assert.ok(mk([{ id: "a", text_en: "A", correct: true }, { id: "a", text_en: "B" }]).some((p) => /unique/.test(p.message)));
   assert.ok(mk([{ id: "a", text_en: "A", correct: true }, "junk"]).some((p) => /every option must be an object/.test(p.message)));
 });
+
+test("quiz set requires a gradable type", () => {
+  for (const type of ["practical_task", "simulation", "mission_step"]) {
+    const problems = activityPublishProblems({
+      type, question_set: "quiz", simulation_template: "t",
+      payload_json: { instructions_en: "Do", success_criteria_en: "Done", config: { a: 1 }, scoring: { b: 2 } },
+    });
+    assert.ok(problems.some((p) => /gradable type/.test(p.message)), type);
+  }
+  assert.deepEqual(activityPublishProblems(singleChoice([option("a", false), option("b", true)])), []);
+});

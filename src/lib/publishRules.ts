@@ -108,6 +108,16 @@ export function activityPublishProblems(activity: ActivityForPublish): Problem[]
   if (activity.type === "simulation" && !filled(activity.simulation_template)) {
     problems.push({ field: "simulation_template", message: "required when type = simulation" });
   }
+  // A quiz/diagnostic/challenge question must be auto-gradable: practical
+  // tasks, simulations and mission steps are worked on, not answered, so
+  // they cannot carry a quiz score.
+  const GRADABLE_QUIZ_TYPES = new Set(["single_choice", "multiple_select", "true_false", "scenario", "troubleshooting"]);
+  if (["quiz", "diagnostic", "challenge"].includes(activity.question_set) && !GRADABLE_QUIZ_TYPES.has(activity.type)) {
+    problems.push({
+      field: "type",
+      message: `a ${activity.question_set} question must be a gradable type (single_choice, multiple_select, true_false, scenario, troubleshooting), not ${activity.type}`,
+    });
+  }
   if (activity.question_set === "quiz" || activity.question_set === "diagnostic" || activity.question_set === "challenge") {
     if (!activity.payload_json) {
       problems.push({ field: "payload_json", message: `a ${activity.question_set} question cannot be published without content` });

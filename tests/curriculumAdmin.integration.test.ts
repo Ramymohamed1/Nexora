@@ -334,3 +334,66 @@ test("learner-data races: hint delete, answer swap, misconception move all block
     () => req("PATCH", `/admin/misconceptions/${misc.json.data.id}`, adminToken, { skill_id: ids.skill2 }),
   );
 });
+
+test("guards: delete/published/audit, content_json rejection, mapping 500s", { skip: !enabled }, async () => {
+  // content_json/media authoring is rejected explicitly, not silently dropped.
+  const withContent = await req("POST", "/admin/lessons", adminToken, {
+    domain_id: ids.domain, unit: "U8", code: `C8${suffix}`, title_ar: "x", title_en: "x", content_json: { a: 1 },
+  });
+  assert.equal(withContent.status, 400);
+  assert.equal((await req("PATCH", `/admin/lessons/${ids.lesson}`, adminToken, { media: [] })).status, 400);
+
+  // Quiz set must use a gradable type.
+  assert.equal((await req("POST", "/admin/activities", adminToken, {
+    lesson_id: ids.lesson, skill_id: ids.skill, type: "practical_task", question_set: "quiz",
+    is_published: true, payload_json: { instructions_en: "Do", success_criteria_en: "Done" },
+  })).status, 422);
+
+  // Deeply nested payload is 400, not a stack-overflow 500.
+  let deep: any = { stem_en: "x" };
+  for (let i = 0; i < 200; i++) deep = { nested: deep };
+  assert.equal((await req("POST", "/admin/activities", adminToken, {
+    lesson_id: ids.lesson, skill_id: ids.skill, type: "single_choice", question_set: "practice", payload_json: deep,
+  })).status, 400);
+
+  // Mapping dedupe after normalisation and length after normalisation.
+  const act = await req("POST", "/admin/activities", adminToken, {
+    lesson_id: ids.lesson, skill_id: ids.skill, type: "single_choice", question_set: "practice", payload_json: quizPayload,
+  });
+  const misc = await req("POST", "/admin/misconceptions", adminToken, { skill_id: ids.skill, code: `G${suffix}`, description_ar: "x", description_en: "x" });
+  const dup = await req("PUT", `/admin/activities/${act.json.data.id}/misconceptions`, adminToken, {
+    mappings: [
+      { misconception_id: misc.json.data.id, trigger_ref: "b" },
+      { misconception_id: misc.json.data.id, trigger_ref: "option:b" },
+    ],
+  });
+  assert.equal(dup.status, 200);
+  assert.equal(dup.json.data.length, 1);
+  // Correct answer under another prefix is refused.
+  assert.equal((await req("PUT", `/admin/activities/${act.json.data.id}/misconceptions`, adminToken, {
+    mappings: [{ misconception_id: misc.json.data.id, trigger_ref: "options:a" }],
+  })).status, 422);
+  const longId = "x".repeat(96);
+  const longAct = await req("POST", "/admin/activities", adminToken, {
+    lesson_id: ids.lesson, skill_id: ids.skill, type: "single_choice", question_set: "practice",
+    payload_json: { stem_en: "?", options: [{ id: "a", text_en: "A", correct: true }, { id: longId, text_en: "B", correct: false }] },
+  });
+  assert.equal((await req("PUT", `/admin/activities/${longAct.json.data.id}/misconceptions`, adminToken, {
+    mappings: [{ misconception_id: misc.json.data.id, trigger_ref: longId }],
+  })).status, 422);
+
+  // Delete guards: every parent with children/learner data refuses with 409.
+  assert.equal((await req("DELETE", `/admin/competencies/${ids.comp}`, adminToken)).status, 409);
+  assert.equal((await req("DELETE", `/admin/skills/${ids.skill}`, adminToken)).status, 409);
+  assert.equal((await req("DELETE", `/admin/lessons/${ids.lesson}`, adminToken)).status, 409);
+  assert.equal((await req("DELETE", `/admin/domains/${ids.domain}`, adminToken)).status, 409);
+
+  // Published checks: a required prerequisite cannot be unpublished under a
+  // published dependent (skill2 requires skill and both are published).
+  assert.equal((await req("PATCH", `/admin/skills/${ids.skill}`, adminToken, { is_published: false })).status, 409);
+
+  // Audit: admin writes leave audit_log rows in the same transaction.
+  const audits = await prisma.audit_log.findMany({ where: { action: { in: ["domain.create", "lesson.create", "activity.create", "activity.misconceptions.set"] } } });
+  assert.ok(audits.length >= 4, `expected audit rows, got ${audits.length}`);
+  assert.ok(audits.every((a: any) => a.actor_user_id && a.target_type));
+});

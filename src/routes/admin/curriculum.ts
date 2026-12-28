@@ -427,6 +427,12 @@ const lessonBody = z.object({
   is_published: z.boolean().optional(),
   order_index: int32.optional(),
   skills: lessonSkills.optional(),
+  // Lesson content_json/media authoring is out of scope for this feature.
+  // Reject the fields explicitly instead of silently dropping them, so an
+  // admin never believes content was saved when it was not.
+  content_json: z.unknown().optional().refine(() => false, { message: "content_json authoring is not supported by this API" }),
+  media: z.unknown().optional().refine(() => false, { message: "lesson media authoring is not supported by this API" }),
+  lesson_media: z.unknown().optional().refine(() => false, { message: "lesson media authoring is not supported by this API" }),
 });
 
 const adminLesson = async (lessonId: number) => {

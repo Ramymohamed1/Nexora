@@ -19,13 +19,22 @@ import { normaliseTriggerRef } from "../../lib/triggerRef";
 
 export const adminActivitiesRouter = Router();
 
-/** Deep NUL scan: JSON.stringify escapes NUL, so a substring check never fires. */
-function hasNul(v: unknown): boolean {
-  if (typeof v === "string") return v.includes("\u0000");
-  if (Array.isArray(v)) return v.some(hasNul);
-  if (v && typeof v === "object")
-    return Object.entries(v as Record<string, unknown>).some(([k, val]) => k.includes("\u0000") || hasNul(val));
-  return false;
+/** Iterative NUL + depth scan: JSON.stringify escapes NUL, and a recursive
+ * scan would stack-overflow (500) on a deeply nested payload. */
+function payloadProblem(v: unknown): string | null {
+  const stack: { v: unknown; depth: number }[] = [{ v, depth: 0 }];
+  while (stack.length) {
+    const { v: cur, depth } = stack.pop()!;
+    if (depth > 32) return "payload_json is nested too deeply (max 32 levels)";
+    if (typeof cur === "string" && cur.includes("\u0000")) return "must not contain NUL characters";
+    if (Array.isArray(cur)) for (const x of cur) stack.push({ v: x, depth: depth + 1 });
+    else if (cur && typeof cur === "object")
+      for (const [k, val] of Object.entries(cur as Record<string, unknown>)) {
+        if (k.includes("\u0000")) return "must not contain NUL characters";
+        stack.push({ v: val, depth: depth + 1 });
+      }
+  }
+  return null;
 }
 
 /* ───────────────────────── Activities (full payload, with the answer key) ───────────────────────── */
@@ -41,7 +50,7 @@ const activityFields = z.object({
   title_ar: text(200).nullable().optional(),
   title_en: text(200).nullable().optional(),
   is_published: z.boolean().optional(),
-  payload_json: z.record(z.string(), z.unknown()).refine((v) => !hasNul(v), { message: "must not contain NUL characters" }).optional(),
+  payload_json: z.record(z.string(), z.unknown()).superRefine((v, ctx) => { const problem = payloadProblem(v); if (problem) ctx.addIssue({ code: "custom", message: problem }); }).optional(),
 });
 type ActivityFields = Partial<z.output<typeof activityFields>>;
 
@@ -297,12 +306,18 @@ adminActivitiesRouter.put("/activities/:activityId/misconceptions", validate(set
     for (const m of unique) {
       const r = normaliseTriggerRef(m.trigger_ref, activity.payload_json);
       if (r.problem) details.push({ field: "mappings", message: r.problem });
+      // Length is checked after normalisation: a 96-char bare id becomes a
+      // 103-char option: ref, over the varchar(100) column (was a 500).
+      else if (r.ref!.length > 100) details.push({ field: "mappings", message: `trigger_ref ${m.trigger_ref} is too long once normalised (max 100)` });
       else normalised.push({ misconception_id: m.misconception_id, trigger_ref: r.ref! });
     }
+    // Dedupe after normalisation too: "b" and "option:b" are the same mapping
+    // and would otherwise collide on the primary key (was a 500).
+    const deduped = [...new Map(normalised.map((m) => [`${m.misconception_id}|${m.trigger_ref}`, m])).values()];
     if (details.length) throw createAppError("VALIDATION_ERROR", undefined, { status: 422, details });
     await tx.activity_misconception.deleteMany({ where: { activity_id: params.activityId } });
-    if (normalised.length) await tx.activity_misconception.createMany({ data: normalised.map((m) => ({ activity_id: params.activityId, ...m })) });
-    await audit(tx, req, "activity.misconceptions.set", { type: "activity", id: params.activityId }, { mappings: normalised });
+    if (deduped.length) await tx.activity_misconception.createMany({ data: deduped.map((m) => ({ activity_id: params.activityId, ...m })) });
+    await audit(tx, req, "activity.misconceptions.set", { type: "activity", id: params.activityId }, { mappings: deduped });
   });
   sendResponse(res, { data: (await adminActivity(params.activityId)).misconceptions });
 });

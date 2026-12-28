@@ -55,29 +55,46 @@ export function normaliseTriggerRef(ref: string, payload: unknown): { ref?: stri
     if (wrongActions.has(id)) return { ref: `action:${id}` };
     return { problem: `trigger_ref ${ref} is not a wrong action of this activity` };
   }
-  // Seed data also references payload sections, e.g. targets, verify:v_skip,
-  // hypotheses:h_restart: valid when that section exists in the payload and,
-  // where the section lists ids, the referenced id is one of them.
-  const sectionIds = new Set<string>();
-  let sectionSeen = false;
-  const scan = (v: unknown) => {
-    if (Array.isArray(v)) return v.forEach(scan);
-    if (v && typeof v === "object") {
-      for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
-        if (kind ? k === kind : k === id) {
-          sectionSeen = true;
-          const collectIds = (x: unknown) => {
-            if (Array.isArray(x)) return x.forEach(collectIds);
-            if (x && typeof x === "object" && "id" in x) sectionIds.add(String((x as any).id));
-          };
-          collectIds(val);
+  // Seed data also references known payload sections, e.g. verify:v_skip,
+  // hypotheses:h_restart. Only these section names are accepted, the section
+  // must exist, and the referenced id must be listed in it. Any other key
+  // (options, stem_en, correct, ...) is not a trigger, so the correct answer
+  // cannot be smuggled in under a different prefix.
+  const KNOWN_SECTIONS = new Set([
+    "hypotheses", "verify", "check_questions", "fixes", "palette",
+    "forbidden_links", "actions", "statements", "follow_up_questions",
+  ]);
+  if (kind && KNOWN_SECTIONS.has(kind)) {
+    const sectionIds = new Set<string>();
+    let sectionSeen = false;
+    let correctInSection = false;
+    const scan = (v: unknown) => {
+      if (Array.isArray(v)) return v.forEach(scan);
+      if (v && typeof v === "object") {
+        for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+          if (k === kind) {
+            sectionSeen = true;
+            const collectIds = (x: unknown) => {
+              if (Array.isArray(x)) return x.forEach(collectIds);
+              if (x && typeof x === "object" && "id" in x) {
+                sectionIds.add(String((x as any).id));
+                if (String((x as any).id) === id && (x as any).correct === true) correctInSection = true;
+              }
+              // forbidden_links entries are {a, b} pairs referenced as "a-b".
+              if (x && typeof x === "object" && "a" in x && "b" in x)
+                sectionIds.add(`${(x as any).a}-${(x as any).b}`);
+            };
+            collectIds(val);
+          }
+          scan(val);
         }
-        scan(val);
       }
-    }
-  };
-  scan(payload);
-  if (sectionSeen && (!kind || !sectionIds.size || sectionIds.has(id))) return { ref };
+    };
+    scan(payload);
+    if (correctInSection) return { problem: `trigger_ref ${ref} is the correct answer` };
+    if (sectionSeen && sectionIds.has(id)) return { ref };
+    return { problem: `trigger_ref ${ref} is not listed in this activity's ${kind} section` };
+  }
   if (!wrongOptions.size && !wrongActions.size)
     return { problem: `trigger_ref ${ref} cannot be verified: activity has no wrong options or actions` };
   return { problem: `trigger_ref ${ref} is not a wrong option or action of this activity` };
