@@ -46,3 +46,12 @@ test("illustration briefs and unlisted answer-key names never reach students", (
   // "resolution" only contains "solution" as letters; it is display data.
   assert.deepEqual(out.config, { items: [{ id: "a" }], resolution: "1920 × 1080" });
 });
+
+test("cleanText rejects NUL and lone surrogates, accepts real unicode", async () => {
+  const { cleanText } = await import("../src/routes/admin/util");
+  assert.equal(cleanText("plain"), true);
+  assert.equal(cleanText("emoji 😀"), true);
+  assert.equal(cleanText("bad \u0000"), false);
+  assert.equal(cleanText("bad \ud800"), false);
+  assert.equal(cleanText("bad \udc00"), false);
+});

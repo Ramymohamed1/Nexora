@@ -10,7 +10,8 @@ export const idParams = <K extends string>(key: K) => ({ params: z.object({ [key
 
 // NUL and lone surrogates (\ud800) both make Postgres reject the write
 // (jsonb/text), which surfaced as a 500; refuse them as 400 input instead.
-export const cleanText = (v: string) => !v.includes("\u0000") && v.isWellFormed();
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+export const cleanText = (v: string) => !v.includes("\u0000") && !LONE_SURROGATE.test(v);
 const cleanMessage = { message: "must not contain NUL characters or lone surrogates" };
 export const text = (max?: number) =>
   (max ? z.string().trim().min(1).max(max) : z.string().trim().min(1)).refine(cleanText, cleanMessage);

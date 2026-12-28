@@ -10,6 +10,7 @@ import { idParam } from "../lib/schema";
 import { lessonDetailSelect, lessonSelect, prereqSelect, skillSelect, toLesson, withPrerequisites } from "../lib/serialize";
 import { requireAuth } from "../middlewares/auth";
 import { getValid, validate } from "../middlewares/validate";
+import { cleanText } from "./admin/util";
 
 export const curriculumRouter = Router();
 const anyRole = requireAuth("student", "parent", "admin");
@@ -71,7 +72,7 @@ curriculumRouter.get("/skills/:skillId", anyRole, validate(skillParams), async (
 // GET /curriculum/lessons?domainId&unit&skillId&page&limit
 // No content in the list (it is large). is_locked tells the app which lessons need Premium.
 const lessonsQuery = {
-  query: paginationQuery.extend({ domainId: idParam.optional(), unit: z.string().max(10).refine((v) => !v.includes("\u0000") && v.isWellFormed()).optional(), skillId: idParam.optional() }),
+  query: paginationQuery.extend({ domainId: idParam.optional(), unit: z.string().max(10).refine(cleanText).optional(), skillId: idParam.optional() }),
 };
 curriculumRouter.get("/lessons", anyRole, validate(lessonsQuery), async (req, res) => {
   const q = getValid(req, lessonsQuery).query;
