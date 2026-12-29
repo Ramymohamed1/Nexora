@@ -3,7 +3,7 @@ import test from "node:test";
 import { publicPayload } from "../src/lib/activityPayload";
 import { lessonPublishProblems } from "../src/lib/curriculumInvariants";
 import { activityPublishProblems } from "../src/lib/publishRules";
-import { normaliseTriggerRef } from "../src/lib/triggerRef";
+import { normaliseTriggerRef } from "../src/lib/triggerRef"; import { paginationQuery } from "../src/lib/pagination";
 
 test("answer keys are hidden in any spelling and at any depth", () => {
   const keys = [
@@ -55,7 +55,7 @@ test("choice questions need their options; a config cannot replace them", () => 
   assert.ok(activityPublishProblems({ type: "true_false", question_set: "quiz", payload_json: { stem_en: "q", options } }).length > 0);
 });
 
-test("lesson publish rules each refuse on their own", async () => {
+test("pagination and publish inputs are bounded", () => { assert.equal(paginationQuery.safeParse({ page: "10001" }).success, false); assert.equal(paginationQuery.safeParse({ page: "10000", limit: "100" }).success, true); const many = Array.from({ length: 51 }, (_, i) => ({ id: String(i), text_en: String(i), correct: i === 0 })); assert.ok(activityPublishProblems({ type: "single_choice", question_set: "quiz", payload_json: { stem_en: "q", options: many } }).length > 0); assert.ok(activityPublishProblems({ type: "simulation", question_set: "activity", simulation_template: "sim", payload_json: { task_en: "t", config: { nested: {} }, scoring: { nested: {} }, success_criteria_en: "ok" } }).length > 0); assert.doesNotMatch(JSON.stringify(publicPayload({ stem_en: "q", config: { expected_value: 1, rationale_en: "r", is_true: true } })), /expected_value|rationale|is_true/); }); test("lesson publish rules each refuse on their own", async () => {
   const quiz = {
     type: "single_choice", question_set: "quiz",
     payload_json: { stem_en: "q", options: [{ id: "a", text_en: "A", correct: true }, { id: "b", text_en: "B" }] },
@@ -73,5 +73,5 @@ test("lesson publish rules each refuse on their own", async () => {
   assert.deepEqual(await fields("x", [practical]), ["quiz"]);
   assert.deepEqual(await fields("x", [quiz]), ["practical"]);
   assert.deepEqual(await fields("x", [{ ...quiz, payload_json: null }, practical]), ["quiz"]);
-  assert.deepEqual(await fields("x", [quiz, { ...practical, payload_json: null }]), ["practical"]);
+  assert.deepEqual(await fields("x", [quiz, { ...practical, payload_json: null }]), ["practical"]); assert.deepEqual(await fields("   ", [quiz, practical]), ["content"]); assert.deepEqual(await fields("x", [quiz, { ...quiz, payload_json: null }, practical]), ["quiz"]); assert.deepEqual(await fields("x", [quiz, practical, { type: "single_choice", question_set: "diagnostic", payload_json: null }]), ["activities"]);
 });
