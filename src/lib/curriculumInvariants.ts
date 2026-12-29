@@ -4,13 +4,10 @@ import { isAnswerable, skillPublishProblems } from "./publishRules";
 
 const PRACTICAL_TYPES = new Set(["practical_task", "simulation", "troubleshooting"]); const hasMeaningfulContent = (v: unknown): boolean => typeof v === "string" ? v.trim().length > 0 : Array.isArray(v) ? v.some(hasMeaningfulContent) : !!v && typeof v === "object" ? Object.entries(v as Record<string, unknown>).some(([k, val]) => !["type", "status", "version", "id"].includes(k) && hasMeaningfulContent(val)) : false;
 
-export async function lessonPublishProblems(db: Prisma.TransactionClient, lessonId: number) {
+const PAGE_SIZE = 1000; /* A fixed take would silently drop rows past the cap, so a broken activity (or the only valid lesson) beyond it would never be judged. Page through every row instead; the cap bounds each query, not the check. */ async function findAllPages<T>(fetchPage: (skip: number, take: number) => Promise<T[]>): Promise<T[]> { const rows: T[] = []; for (let skip = 0; ; skip += PAGE_SIZE) { const page = await fetchPage(skip, PAGE_SIZE); rows.push(...page); if (page.length < PAGE_SIZE) return rows; } } async function countValidPages<T>(fetchPage: (skip: number, take: number) => Promise<T[]>, isValid: (row: T) => boolean): Promise<number> { for (let skip = 0; ; skip += PAGE_SIZE) { const page = await fetchPage(skip, PAGE_SIZE); const count = page.filter(isValid).length; if (count > 0 || page.length < PAGE_SIZE) return count; } } export async function lessonPublishProblems(db: Prisma.TransactionClient, lessonId: number) {
   const [lesson, activities] = await Promise.all([
     db.lesson.findUnique({ where: { id: lessonId }, select: { content_json: true, content_ar: true, content_en: true } }),
-    db.activities.findMany({
-      where: { lesson_id: lessonId, is_published: true },
-      select: { type: true, question_set: true, simulation_template: true, payload_json: true }, orderBy: { id: "asc" }, take: 1000,
-    }),
+    findAllPages((skip, take) => db.activities.findMany({ where: { lesson_id: lessonId, is_published: true }, select: { type: true, question_set: true, simulation_template: true, payload_json: true }, orderBy: { id: "asc" }, skip, take })),
   ]);
   const problems: { field: string; message: string }[] = [];
   if (!hasMeaningfulContent(lesson?.content_json) && !hasMeaningfulContent(lesson?.content_ar) && !hasMeaningfulContent(lesson?.content_en))
@@ -42,13 +39,8 @@ export async function skillProblems(db: Prisma.TransactionClient, skillId: numbe
   const [skill, prerequisites, publishedLessons, publishedActivities] = await Promise.all([
     db.skills.findUnique({ where: { id: skillId }, select: { code: true, is_published: true } }),
     db.skill_prerequisite.findMany({ where: { skill_id: skillId }, select: { requirement_type: true, prerequisite_skill_id: true } }),
-    db.lesson_skill.findMany({ where: { skill_id: skillId, lesson: { is_published: true } }, select: { lesson: { select: { content_json: true, content_ar: true, content_en: true } } }, take: 1000 }).then((rows) => rows.filter((r) => hasMeaningfulContent(r.lesson)).length),
-    db.activities.findMany({ select: { type: true, question_set: true, simulation_template: true, payload_json: true }, orderBy: { id: "asc" }, take: 1000,
-      where: {
-        skill_id: skillId,
-        is_published: true,
-        OR: [{ lesson_id: null }, { lesson: { is_published: true } }] }, }).then((rows) => rows.filter(isAnswerable).length), 
-  ]);
+    countValidPages((skip, take) => db.lesson_skill.findMany({ where: { skill_id: skillId, lesson: { is_published: true } }, select: { lesson: { select: { content_json: true, content_ar: true, content_en: true } } }, orderBy: { lesson_id: "asc" }, skip, take }), (r) => hasMeaningfulContent(r.lesson)),
+    countValidPages((skip, take) => db.activities.findMany({ select: { type: true, question_set: true, simulation_template: true, payload_json: true }, orderBy: { id: "asc" }, skip, take, where: { skill_id: skillId, is_published: true, OR: [{ lesson_id: null }, { lesson: { is_published: true } }] } }), isAnswerable),]);
   if (!skill) throw createAppError("NOT_FOUND", "Skill not found");
   const rows = await db.skills.findMany({
     where: { id: { in: prerequisites.map((p) => p.prerequisite_skill_id) } },
