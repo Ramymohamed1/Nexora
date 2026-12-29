@@ -2,7 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { premiumUnlocked } from "../lib/access";
 import { publicPayload } from "../lib/activityPayload";
-import { QuestionSet, queryBool } from "../lib/enums";
+import { QuestionSet } from "../lib/enums";
 import { createAppError } from "../lib/errors";
 import { paginationQuery, toPageMeta, toSkipTake } from "../lib/pagination";
 import { prisma } from "../lib/prisma";
@@ -18,11 +18,11 @@ const student = requireAuth("student");
 
 const toStudentActivity = <T extends { payload_json: unknown }>(a: T) => ({ ...a, payload_json: publicPayload(a.payload_json) });
 
-// GET /activities?lessonId&skillId&questionSet&published&page&limit
+// GET /activities?lessonId&skillId&questionSet&page&limit
 // Activities of Premium lessons are left out for students without an active plan.
-// Students only ever see published activities, so published=false matches nothing.
+// Students only ever see published activities; a published filter is refused instead of silently matching nothing.
 const listQuery = {
-  query: paginationQuery.extend({ lessonId: idParam.optional(), skillId: idParam.optional(), questionSet: QuestionSet.optional(), published: queryBool.optional() }),
+  query: paginationQuery.extend({ lessonId: idParam.optional(), skillId: idParam.optional(), questionSet: QuestionSet.optional(), published: z.unknown().optional().refine(() => false, { message: "published is not supported: students only see published activities" }) }),
 };
 activitiesRouter.get("/", student, validate(listQuery), async (req, res) => {
   const q = getValid(req, listQuery).query;
@@ -37,7 +37,6 @@ activitiesRouter.get("/", student, validate(listQuery), async (req, res) => {
       ...(q.lessonId ? [{ lesson_id: q.lessonId }] : []),
       ...(q.skillId ? [{ skill_id: q.skillId }] : []),
       ...(q.questionSet ? [{ question_set: q.questionSet }] : []),
-      ...(q.published !== undefined ? [{ is_published: q.published }] : []),
     ],
   };
   const [total, rows] = await Promise.all([
