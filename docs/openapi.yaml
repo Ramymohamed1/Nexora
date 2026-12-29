@@ -2363,8 +2363,10 @@ components:
             required:
               - prerequisite_skill_id
               - requirement_type
+            additionalProperties: false
       required:
         - prerequisites
+      additionalProperties: false
     UpsertLessonRequest:
       type: object
       properties:
@@ -2425,6 +2427,7 @@ components:
               - skill_id
               - role_in_lesson
               - weight
+            additionalProperties: false
       required:
         - domain_id
         - unit
@@ -2505,8 +2508,10 @@ components:
               - hint_order
               - hint_text_ar
               - hint_text_en
+            additionalProperties: false
       required:
         - hints
+      additionalProperties: false
     UpsertMisconceptionRequest:
       type: object
       properties:
@@ -2548,8 +2553,10 @@ components:
             required:
               - misconception_id
               - trigger_ref
+            additionalProperties: false
       required:
         - mappings
+      additionalProperties: false
     UpsertAchievementRequest:
       type: object
       properties:
@@ -2764,6 +2771,7 @@ components:
               - skill_id
               - role_in_lesson
               - weight
+            additionalProperties: false
       description: 'Lesson content_json/media authoring is not supported: sending content_json, media, lesson_media, contentJson or lessonMedia is refused with 400, never silently dropped.'
       additionalProperties: false
       minProperties: 1

@@ -716,3 +716,62 @@ test("non-scalar payload ids give a 422 on mapping and payload edits, not a 500"
   const after = await req("GET", `/admin/activities/${mapped}`, adminToken);
   assert.deepEqual(after.json.data.payload_json, quizPayload);
 });
+
+test("replace-list bodies refuse unknown fields and leave the stored list alone", { skip: !enabled }, async () => {
+  const n = `u${suffix}`;
+  const make = async (path: string, body: unknown) => {
+    const r = await req("POST", path, adminToken, body);
+    assert.equal(r.status, 201, JSON.stringify(r.json));
+    return r.json.data.id as number;
+  };
+  const domain = await make("/admin/domains", { code: n, title_ar: "م", title_en: "D" });
+  const competency_id = await make("/admin/competencies", { domain_id: domain, title_ar: "ك", title_en: "C" });
+  const a = await make("/admin/skills", { competency_id, code: `a${n}`, title_ar: "أ", title_en: "A" });
+  const b = await make("/admin/skills", { competency_id, code: `b${n}`, title_ar: "ب", title_en: "B" });
+  const lessonBody = { domain_id: domain, unit: "U", code: n, title_ar: "د", title_en: "L", content_en: "text" };
+  const skill = { skill_id: a, role_in_lesson: "primary", weight: 1 };
+  assert.equal((await req("POST", "/admin/lessons", adminToken, { ...lessonBody, skills: [{ ...skill, weigth: 0.2 }] })).status, 400);
+  const lesson_id = await make("/admin/lessons", { ...lessonBody, skills: [skill] });
+  const activity = await make("/admin/activities", { lesson_id, skill_id: a, type: "practical_task", question_set: "activity", payload_json: { task_en: "t", success_criteria_en: "s" } });
+
+  const edge = { prerequisite_skill_id: b, requirement_type: "required" };
+  const hint = { hint_order: 1, hint_text_ar: "ت", hint_text_en: "h" };
+  const prereqs = `/admin/skills/${a}/prerequisites`;
+  const hints = `/admin/activities/${activity}/hints`;
+  assert.equal((await req("PUT", prereqs, adminToken, { prerequisites: [edge] })).status, 200);
+  assert.equal((await req("PUT", hints, adminToken, { hints: [hint] })).status, 200);
+  for (const [path, body] of [
+    [prereqs, { prerequisites: [], replace: false }],
+    [prereqs, { prerequisites: [{ ...edge, bogus: 1 }] }],
+    [hints, { hints: [], oops: 1 }],
+    [hints, { hints: [{ ...hint, extra: 1 }] }],
+    [`/admin/activities/${activity}/misconceptions`, { mappings: [], mapings: [] }],
+    [`/admin/activities/${activity}/misconceptions`, { mappings: [{ misconception_id: 1, trigger_ref: "a", x: 1 }] }],
+  ] as const) {
+    const r = await req("PUT", path, adminToken, body);
+    assert.equal(r.status, 400, `${path} ${JSON.stringify(body)}`);
+  }
+  assert.equal((await req("GET", `/admin/skills/${a}`, adminToken)).json.data.prerequisites.length, 1);
+  assert.equal((await req("GET", `/admin/activities/${activity}`, adminToken)).json.data.hints.length, 1);
+});
+
+test("students get ordering steps reordered; the admin keeps the authored order", { skip: !enabled }, async () => {
+  const steps = ["s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8"];
+  const skill = await prisma.skills.findFirst({ select: { id: true } });
+  const domain = await prisma.domains.findFirst({ select: { id: true } });
+  const lesson = await prisma.lesson.create({ data: { domain_id: domain.id, unit: "O", code: `o${suffix}`, title_ar: "د", title_en: "L", is_published: true } });
+  const activity = await prisma.activities.create({
+    data: {
+      lesson_id: lesson.id, skill_id: skill.id, type: "simulation", question_set: "activity", simulation_template: "BC", is_published: true,
+      payload_json: { id: "ORDER-1", task_en: "order", config: { mode: "order", required_order: steps, palette: steps.map((id) => ({ id })) } },
+    },
+  });
+  const order = (r: any) => r.json.data.payload_json.config.palette.map((x: any) => x.id);
+  const student = await req("GET", `/activities/${activity.id}`, studentToken);
+  assert.equal(student.status, 200);
+  assert.notDeepEqual(order(student), steps);
+  assert.deepEqual([...order(student)].sort(), steps);
+  assert.deepEqual(order(await req("GET", `/admin/activities/${activity.id}`, adminToken)), steps);
+  await prisma.activities.delete({ where: { id: activity.id } });
+  await prisma.lesson.delete({ where: { id: lesson.id } });
+});

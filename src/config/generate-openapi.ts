@@ -777,6 +777,17 @@ for (const name of ['Domain', 'Competency', 'Skill', 'Lesson', 'Activity', 'Misc
   const { required: _required, ...partial } = schemas[`Upsert${name}Request`];
   schemas[`Patch${name}Request`] = { ...partial, minProperties: 1 };
 }
+// The replace-list bodies are strict too, including each item of the list.
+for (const [name, list] of [
+  ['SetPrerequisitesRequest', 'prerequisites'],
+  ['UpsertHintsRequest', 'hints'],
+  ['SetActivityMisconceptionsRequest', 'mappings'],
+  ['UpsertLessonRequest', 'skills'],
+] as const) {
+  const schema = schemas[name] as { additionalProperties?: boolean; properties: Record<string, { items: SchemaObj }> };
+  schema.additionalProperties = false;
+  schema.properties[list].items.additionalProperties = false;
+}
 
 // ---------------------------------------------------------------------
 const add = (

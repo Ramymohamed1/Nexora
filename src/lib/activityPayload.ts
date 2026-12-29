@@ -3,6 +3,7 @@
  * Grading happens on the server, so the app gets only what it needs to show the question
  * or run the activity.
  */
+import { createHash } from "node:crypto";
 
 // Removed from the top level of the payload.
 const TOP_LEVEL_HIDDEN = new Set([
@@ -77,13 +78,46 @@ function strip(value: unknown, parentKey = ""): unknown {
   return value;
 }
 
+// Authors write these lists in answer order (required steps in sequence, the right
+// fix/reason first, draggable items in target order), so the order alone is an
+// answer key. They are reordered by a hash of each element: independent of the
+// authored order, and stable between requests. Grading uses ids, not positions.
+// payload.options (plain choice questions) is left to shuffle_options.
+const REORDERED_LISTS = new Set([
+  "palette", "items", "options", "hypotheses", "fixes", "verify", "checks", "choices",
+  "symptom_options", "justifications", "statements", "labels",
+]);
+
+function reorder(value: unknown, seed: string, listName = ""): unknown {
+  if (Array.isArray(value)) {
+    const items = value.map((v) => reorder(v, seed));
+    if (!REORDERED_LISTS.has(listName)) return items;
+    const rank = (v: unknown) => {
+      const id = (v as { id?: unknown } | null)?.id;
+      return createHash("sha256").update(`${seed}\n${listName}\n${JSON.stringify(id ?? v)}`).digest("hex");
+    };
+    return items
+      .map((v) => ({ v, key: rank(v) }))
+      .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+      .map((x) => x.v);
+  }
+  if (value && typeof value === "object")
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, reorder(v, seed, k)]));
+  return value;
+}
+
 export function publicPayload(payload: unknown): Record<string, unknown> | null {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
   const top: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(payload)) {
     if (!TOP_LEVEL_COMPACT.has(compactKey(k))) top[k] = v;
   }
-  return strip(top) as Record<string, unknown>;
+  const out = strip(top) as Record<string, unknown>;
+  if (out.config !== undefined) {
+    const seed = JSON.stringify(out.id ?? out.stem_en ?? out.instructions_en ?? out.task_en ?? "");
+    out.config = reorder(out.config, seed);
+  }
+  return out;
 }
 
 /** Keys that must never reach the app (plus any answer/correct/solution/brief token key). */

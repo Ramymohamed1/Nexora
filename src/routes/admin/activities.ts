@@ -234,9 +234,9 @@ adminActivitiesRouter.delete("/activities/:activityId", validate(activityParams)
 // PUT /admin/activities/:activityId/hints  (replaces the hints; max 3; none for quiz/diagnostic/challenge)
 const setHints = {
   ...activityParams,
-  body: z.object({
+  body: z.strictObject({
     hints: z
-      .array(z.object({ hint_order: z.number().int().min(1).max(3), hint_text_ar: text(), hint_text_en: text() }))
+      .array(z.strictObject({ hint_order: z.number().int().min(1).max(3), hint_text_ar: text(), hint_text_en: text() }))
       .max(3)
       .refine((a) => new Set(a.map((h) => h.hint_order)).size === a.length, { message: "duplicate hint_order" }),
   }),
@@ -286,7 +286,7 @@ adminActivitiesRouter.put("/activities/:activityId/hints", validate(setHints), a
 // PUT /admin/activities/:activityId/misconceptions  (replaces the mappings; trigger_ref = wrong option or action id)
 const setMappings = {
   ...activityParams,
-  body: z.object({ mappings: z.array(z.object({ misconception_id: bodyId, trigger_ref: text(100) })) }),
+  body: z.strictObject({ mappings: z.array(z.strictObject({ misconception_id: bodyId, trigger_ref: text(100) })) }),
 };
 adminActivitiesRouter.put("/activities/:activityId/misconceptions", validate(setMappings), async (req, res) => {
   const { params, body } = getValid(req, setMappings);
