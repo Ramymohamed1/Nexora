@@ -16,7 +16,7 @@ async function answer(thrown: unknown) {
   try {
     const { port } = server.address() as { port: number };
     const res = await fetch(`http://127.0.0.1:${port}/api/v1/boom`);
-    return { status: res.status, body: (await res.json()) as { details?: unknown } };
+    return { status: res.status, body: (await res.json()) as { code?: unknown; details?: unknown } };
   } finally {
     server.close();
   }
@@ -63,4 +63,11 @@ test("deadlock 40P01 and serialization failure 40001 are retryable 409s, not 500
   } finally {
     (prisma as any).$transaction = original;
   }
+});
+
+test("malformed URI (URIError, status 400) is a VALIDATION_ERROR 400, not a 500", async () => {
+  const err = Object.assign(new URIError("Failed to decode param '%E0%A4%A'"), { status: 400 });
+  const res = await answer(err);
+  assert.equal(res.status, 400);
+  assert.equal(res.body.code, "VALIDATION_ERROR");
 });
