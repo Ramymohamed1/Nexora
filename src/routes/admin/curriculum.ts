@@ -1,6 +1,5 @@
 import { Router } from "express";
 import { z } from "zod";
-import type { Prisma } from "../../../generated/prisma/client";
 import { audit } from "../../lib/audit";
 import { AgeBand, LessonSkillRole, RequirementType, SkillDifficulty, queryBool } from "../../lib/enums";
 import { createAppError } from "../../lib/errors";
@@ -9,7 +8,7 @@ import { prisma } from "../../lib/prisma";
 import { sendResponse } from "../../lib/response";
 import { findCycle, layers } from "../../lib/prerequisiteGraph";
 import { curriculumTransaction, lockCurriculumRow } from "../../lib/curriculumTransaction";
-import { assertPublishedLessonValid, assertPublishedSkillValid, assertSkillsOfLessonValid, lessonPublishProblems, skillProblems } from "../../lib/curriculumInvariants";
+import { assertPublishedLessonValid, assertPublishedSkillValid, assertSkillsOfLessonValid, lessonPublishProblems, skillProblems, type CurriculumDb } from "../../lib/curriculumInvariants";
 import { idParam } from "../../lib/schema";
 import { lessonDetailSelect, lessonSelect, num, prereqSelect, skillSelect, toLesson, withPrerequisites } from "../../lib/serialize";
 import { getValid, validate } from "../../middlewares/validate";
@@ -82,12 +81,10 @@ adminCurriculumRouter.patch("/domains/:domainId", validate(updateDomain), async 
 const domainParams = idParams("domainId");
 adminCurriculumRouter.delete("/domains/:domainId", validate(domainParams), async (req, res) => {
   const { domainId } = getValid(req, domainParams).params;
-  const domain = await prisma.domains.findUnique({ where: { id: domainId }, select: { id: true, code: true } });
-  if (!domain) throw createAppError("NOT_FOUND", "Domain not found");
   await curriculumTransaction(async (tx) => {
     // Lock the row first: every child insert takes a shared lock on it, so nothing can attach between
     // the counts and the delete, and the counts stay inside the same transaction as the delete.
-    await lockCurriculumRow(tx, "domains", domainId);
+    await lockCurriculumRow(tx, "domains", domainId);     const domain = await tx.domains.findUnique({ where: { id: domainId }, select: { id: true, code: true } });     if (!domain) throw createAppError("NOT_FOUND", "Domain not found");
     const [competencies, skills, lessons, achievements] = await Promise.all([
       tx.competencies.count({ where: { domain_id: domainId } }),
       tx.skills.count({ where: { competencies: { domain_id: domainId } } }),
@@ -296,7 +293,7 @@ adminCurriculumRouter.get("/skills/:skillId", validate(skillParams), async (req,
   sendResponse(res, { data: toAdminSkill(row) });
 });
 
-async function assertSkillUnpublishable(db: Prisma.TransactionClient, skillId: number) {
+async function assertSkillUnpublishable(db: CurriculumDb, skillId: number) {
   const dependents = await db.skill_prerequisite.findMany({
     where: { prerequisite_skill_id: skillId, requirement_type: "required" },
     select: { skill_id: true },
@@ -488,7 +485,7 @@ adminCurriculumRouter.get("/lessons/:lessonId", validate(lessonParams), async (r
     data: {
       ...toLesson(row),
       activity_counts: Object.fromEntries(counts.map((c) => [c.question_set, c._count._all])),
-      publish_problems: await lessonPublishProblems(prisma as unknown as Prisma.TransactionClient, lessonId),
+      publish_problems: await lessonPublishProblems(prisma, lessonId),
     },
   });
 });
