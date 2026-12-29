@@ -14,8 +14,8 @@ const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[
 export const cleanText = (v: string) => !v.includes("\u0000") && !LONE_SURROGATE.test(v);
 const cleanMessage = { message: "must not contain NUL characters or lone surrogates" };
 export const text = (max?: number) =>
-  (max ? z.string().trim().min(1).max(max) : z.string().trim().min(1)).refine(cleanText, cleanMessage);
-export const nullableText = z.string().trim().refine(cleanText, cleanMessage).nullable();
+  (max ? z.string().trim().min(1).max(max) : z.string().trim().min(1).max(20000)).refine(cleanText, cleanMessage);
+export const nullableText = z.string().trim().max(20000).refine(cleanText, cleanMessage).transform((v) => v || null).nullable();
 export const int32 = z.number().int().min(-2_147_483_648).max(2_147_483_647);
 /**
  * A row id in a JSON body. Unlike idParam (for URL strings) it does not coerce:

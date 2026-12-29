@@ -286,7 +286,7 @@ adminActivitiesRouter.put("/activities/:activityId/hints", validate(setHints), a
 // PUT /admin/activities/:activityId/misconceptions  (replaces the mappings; trigger_ref = wrong option or action id)
 const setMappings = {
   ...activityParams,
-  body: z.strictObject({ mappings: z.array(z.strictObject({ misconception_id: bodyId, trigger_ref: text(100) })) }),
+  body: z.strictObject({ mappings: z.array(z.strictObject({ misconception_id: bodyId, trigger_ref: text(100) })).max(100) }),
 };
 adminActivitiesRouter.put("/activities/:activityId/misconceptions", validate(setMappings), async (req, res) => {
   const { params, body } = getValid(req, setMappings);

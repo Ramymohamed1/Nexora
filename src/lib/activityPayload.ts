@@ -18,7 +18,7 @@ const TOP_LEVEL_HIDDEN = new Set([
 
 // Removed at any depth (options, simulation config, ...).
 const HIDDEN_ANYWHERE = new Set([
-  "correct", "is_correct", "safe", "misconception",
+  "correct", "is_correct", "is_true", "is_valid", "correctness", "safe", "misconception",
   "answer", "also_accept", "answer_total_egp",
   // Answer keys under non-standard names, incl. config.answer / config.scoring.
   "correct_answer", "correct_option_id", "correctOptionId", "answerKey",

@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { PageMeta } from "./response";
 
 export const paginationQuery = z.object({
-  page: z.coerce.number().int().min(1).default(1),
+  page: z.coerce.number().int().min(1).max(10000).default(1), // capped: unbounded page overflows skip into a 500
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });
 

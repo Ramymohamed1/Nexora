@@ -2,28 +2,28 @@ import type { Prisma } from "../../generated/prisma/client";
 import { createAppError } from "./errors";
 import { isAnswerable, skillPublishProblems } from "./publishRules";
 
-const PRACTICAL_TYPES = new Set(["practical_task", "simulation", "troubleshooting"]);
+const PRACTICAL_TYPES = new Set(["practical_task", "simulation", "troubleshooting"]); const hasMeaningfulContent = (v: unknown): boolean => typeof v === "string" ? v.trim().length > 0 : Array.isArray(v) ? v.some(hasMeaningfulContent) : !!v && typeof v === "object" ? Object.entries(v as Record<string, unknown>).some(([k, val]) => !["type", "status", "version", "id"].includes(k) && hasMeaningfulContent(val)) : false;
 
 export async function lessonPublishProblems(db: Prisma.TransactionClient, lessonId: number) {
   const [lesson, activities] = await Promise.all([
     db.lesson.findUnique({ where: { id: lessonId }, select: { content_json: true, content_ar: true, content_en: true } }),
     db.activities.findMany({
       where: { lesson_id: lessonId, is_published: true },
-      select: { type: true, question_set: true, simulation_template: true, payload_json: true },
+      select: { type: true, question_set: true, simulation_template: true, payload_json: true }, orderBy: { id: "asc" }, take: 1000,
     }),
   ]);
   const problems: { field: string; message: string }[] = [];
-  if (!lesson?.content_json && !lesson?.content_ar && !lesson?.content_en)
+  if (!hasMeaningfulContent(lesson?.content_json) && !hasMeaningfulContent(lesson?.content_ar) && !hasMeaningfulContent(lesson?.content_en))
     problems.push({ field: "content", message: "the lesson has no content" });
   const quiz = activities.filter((a) => a.question_set === "quiz");
   const practical = activities.filter((a) => a.question_set === "activity" && PRACTICAL_TYPES.has(a.type));
   if (quiz.length === 0) problems.push({ field: "quiz", message: "the lesson has no published quiz question" });
-  else if (!quiz.some(isAnswerable))
+  else if (quiz.some((a) => !isAnswerable(a)))
     problems.push({ field: "quiz", message: "its published quiz questions cannot be answered or graded (check payload_json)" });
   if (practical.length === 0) problems.push({ field: "practical", message: "the lesson has no published practical activity" });
-  else if (!practical.some(isAnswerable))
+  else if (practical.some((a) => !isAnswerable(a)))
     problems.push({ field: "practical", message: "its published practical activity has nothing a student can complete (check payload_json)" });
-  return problems;
+  const brokenOther = activities.filter((a) => a.question_set !== "quiz" && !(a.question_set === "activity" && PRACTICAL_TYPES.has(a.type)) && !isAnswerable(a)); if (brokenOther.length) problems.push({ field: "activities", message: "every published activity in a published lesson must be answerable; fix or unpublish the broken one(s)" }); return problems;
 }
 
 /** If the lesson is (still) published, it must remain completable after the change. */
@@ -42,14 +42,12 @@ export async function skillProblems(db: Prisma.TransactionClient, skillId: numbe
   const [skill, prerequisites, publishedLessons, publishedActivities] = await Promise.all([
     db.skills.findUnique({ where: { id: skillId }, select: { code: true, is_published: true } }),
     db.skill_prerequisite.findMany({ where: { skill_id: skillId }, select: { requirement_type: true, prerequisite_skill_id: true } }),
-    db.lesson_skill.count({ where: { skill_id: skillId, lesson: { is_published: true } } }),
-    db.activities.count({
+    db.lesson_skill.findMany({ where: { skill_id: skillId, lesson: { is_published: true } }, select: { lesson: { select: { content_json: true, content_ar: true, content_en: true } } }, take: 1000 }).then((rows) => rows.filter((r) => hasMeaningfulContent(r.lesson)).length),
+    db.activities.findMany({ select: { type: true, question_set: true, simulation_template: true, payload_json: true }, orderBy: { id: "asc" }, take: 1000,
       where: {
         skill_id: skillId,
         is_published: true,
-        OR: [{ lesson_id: null }, { lesson: { is_published: true } }],
-      },
-    }),
+        OR: [{ lesson_id: null }, { lesson: { is_published: true } }] }, }).then((rows) => rows.filter(isAnswerable).length), 
   ]);
   if (!skill) throw createAppError("NOT_FOUND", "Skill not found");
   const rows = await db.skills.findMany({

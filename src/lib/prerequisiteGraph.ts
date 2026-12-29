@@ -34,28 +34,28 @@ export function findCycle(edges: PrerequisiteEdge[]): number[] | null {
   for (const start of next.keys()) {
     if (state.has(start)) continue;
     // Iterative depth-first search: an edge back to a node still on the stack is a cycle.
-    const stack: { node: number; index: number; path: number[] }[] = [{ node: start, index: 0, path: [start] }];
+    const stack: { node: number; index: number }[] = [{ node: start, index: 0 }]; const path = [start];
     state.set(start, "visiting");
     while (stack.length > 0) {
       const frame = stack[stack.length - 1];
       const dependencies = next.get(frame.node) ?? [];
       if (frame.index >= dependencies.length) {
         state.set(frame.node, "done");
-        stack.pop();
+        stack.pop(); path.pop();
         continue;
       }
       const dependency = dependencies[frame.index++];
       const seen = state.get(dependency);
       if (seen === "visiting") {
-        const from = frame.path.indexOf(dependency);
+        const from = path.indexOf(dependency);
         // A node is "visiting" only while it is on the stack, so this is never -1; guarded anyway so a
         // future change cannot turn slice(-1) into a one-element "cycle".
         if (from < 0) continue;
-        return [...frame.path.slice(from), dependency];
+        return [...path.slice(from), dependency];
       }
       if (seen === "done") continue;
       state.set(dependency, "visiting");
-      stack.push({ node: dependency, index: 0, path: [...frame.path, dependency] });
+      path.push(dependency); stack.push({ node: dependency, index: 0 });
     }
   }
   return null;

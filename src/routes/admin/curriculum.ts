@@ -368,7 +368,7 @@ adminCurriculumRouter.delete("/skills/:skillId", validate(skillParams), async (r
 const setPrereqs = {
   ...skillParams,
   body: z.strictObject({
-    prerequisites: z.array(z.strictObject({ prerequisite_skill_id: bodyId, requirement_type: RequirementType })),
+    prerequisites: z.array(z.strictObject({ prerequisite_skill_id: bodyId, requirement_type: RequirementType })).max(100),
   }),
 };
 adminCurriculumRouter.put("/skills/:skillId/prerequisites", validate(setPrereqs), async (req, res) => {
@@ -410,7 +410,7 @@ adminCurriculumRouter.put("/skills/:skillId/prerequisites", validate(setPrereqs)
 /* ───────────────────────── Lessons ───────────────────────── */
 
 const lessonSkills = z
-  .array(z.strictObject({ skill_id: bodyId, role_in_lesson: LessonSkillRole, weight: z.number().min(0).max(1) }))
+  .array(z.strictObject({ skill_id: bodyId, role_in_lesson: LessonSkillRole, weight: z.number().min(0).max(1) })).max(100)
   .refine((a) => new Set(a.map((s) => s.skill_id)).size === a.length, { message: "duplicate skill_id" });
 
 // Strict: a misspelt or unsupported field is a 400, never a silent no-op.
