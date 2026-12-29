@@ -4682,11 +4682,6 @@ paths:
           required: false
           schema:
             $ref: '#/components/schemas/QuestionSet'
-        - name: published
-          in: query
-          required: false
-          schema:
-            type: boolean
         - name: page
           in: query
           required: false
