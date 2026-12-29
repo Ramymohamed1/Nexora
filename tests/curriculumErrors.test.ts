@@ -46,3 +46,21 @@ test("a write that cannot start a transaction is a retryable 409, not a 500", as
     (prisma as any).$transaction = original;
   }
 });
+
+test("deadlock 40P01 and serialization failure 40001 are retryable 409s, not 500s", async () => {
+  const { prisma } = await import("../src/lib/prisma");
+  const { curriculumTransaction } = await import("../src/lib/curriculumTransaction");
+  const original = prisma.$transaction;
+  try {
+    for (const message of [
+      "Transaction failed due to a write conflict or a deadlock. Please retry your transaction",
+      "deadlock detected (40P01)",
+      "could not serialize access due to concurrent update (40001)",
+    ]) {
+      (prisma as any).$transaction = async () => { throw new Error(message); };
+      await assert.rejects(curriculumTransaction(async () => 1), { status: 409 });
+    }
+  } finally {
+    (prisma as any).$transaction = original;
+  }
+});
