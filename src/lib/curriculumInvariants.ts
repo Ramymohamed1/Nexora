@@ -1,10 +1,10 @@
 import type { Prisma } from "../../generated/prisma/client";
 import { createAppError } from "./errors";
-import { isAnswerable, skillPublishProblems } from "./publishRules";
+import { isAnswerable, skillPublishProblems } from "./publishRules";  /** Only the delegates these checks read, so a transaction client and the plain client both fit without a cast. */ export type CurriculumDb = Pick<Prisma.TransactionClient, "lesson" | "activities" | "skills" | "lesson_skill" | "skill_prerequisite">;
 
 const PRACTICAL_TYPES = new Set(["practical_task", "simulation", "troubleshooting"]); const hasMeaningfulContent = (v: unknown): boolean => typeof v === "string" ? v.trim().length > 0 : Array.isArray(v) ? v.some(hasMeaningfulContent) : !!v && typeof v === "object" ? Object.entries(v as Record<string, unknown>).some(([k, val]) => !["type", "status", "version", "id"].includes(k) && hasMeaningfulContent(val)) : false;
 
-const PAGE_SIZE = 1000; /* A fixed take would silently drop rows past the cap, so a broken activity (or the only valid lesson) beyond it would never be judged. Page through every row instead; the cap bounds each query, not the check. */ async function findAllPages<T>(fetchPage: (skip: number, take: number) => Promise<T[]>): Promise<T[]> { const rows: T[] = []; for (let skip = 0; ; skip += PAGE_SIZE) { const page = await fetchPage(skip, PAGE_SIZE); rows.push(...page); if (page.length < PAGE_SIZE) return rows; } } async function countValidPages<T>(fetchPage: (skip: number, take: number) => Promise<T[]>, isValid: (row: T) => boolean): Promise<number> { for (let skip = 0; ; skip += PAGE_SIZE) { const page = await fetchPage(skip, PAGE_SIZE); const count = page.filter(isValid).length; if (count > 0 || page.length < PAGE_SIZE) return count; } } export async function lessonPublishProblems(db: Prisma.TransactionClient, lessonId: number) {
+const PAGE_SIZE = 1000; /* A fixed take would silently drop rows past the cap, so a broken activity (or the only valid lesson) beyond it would never be judged. Page through every row instead; the cap bounds each query, not the check. */ async function findAllPages<T>(fetchPage: (skip: number, take: number) => Promise<T[]>): Promise<T[]> { const rows: T[] = []; for (let skip = 0; ; skip += PAGE_SIZE) { const page = await fetchPage(skip, PAGE_SIZE); rows.push(...page); if (page.length < PAGE_SIZE) return rows; } } async function countValidPages<T>(fetchPage: (skip: number, take: number) => Promise<T[]>, isValid: (row: T) => boolean): Promise<number> { for (let skip = 0; ; skip += PAGE_SIZE) { const page = await fetchPage(skip, PAGE_SIZE); const count = page.filter(isValid).length; if (count > 0 || page.length < PAGE_SIZE) return count; } } export async function lessonPublishProblems(db: CurriculumDb, lessonId: number) {
   const [lesson, activities] = await Promise.all([
     db.lesson.findUnique({ where: { id: lessonId }, select: { content_json: true, content_ar: true, content_en: true } }),
     findAllPages((skip, take) => db.activities.findMany({ where: { lesson_id: lessonId, is_published: true }, select: { type: true, question_set: true, simulation_template: true, payload_json: true }, orderBy: { id: "asc" }, skip, take })),
@@ -24,7 +24,7 @@ const PAGE_SIZE = 1000; /* A fixed take would silently drop rows past the cap, s
 }
 
 /** If the lesson is (still) published, it must remain completable after the change. */
-export async function assertPublishedLessonValid(db: Prisma.TransactionClient, lessonId: number | null | undefined) {
+export async function assertPublishedLessonValid(db: CurriculumDb, lessonId: number | null | undefined) {
   if (!lessonId) return;
   const lesson = await db.lesson.findUnique({ where: { id: lessonId }, select: { is_published: true } });
   if (!lesson?.is_published) return;
@@ -35,7 +35,7 @@ export async function assertPublishedLessonValid(db: Prisma.TransactionClient, l
     throw createAppError("LESSON_NOT_PUBLISHABLE", "Change would break a published lesson", { status: 409, details: problems });
 }
 
-export async function skillProblems(db: Prisma.TransactionClient, skillId: number) {
+export async function skillProblems(db: CurriculumDb, skillId: number) {
   const [skill, prerequisites, publishedLessons, publishedActivities] = await Promise.all([
     db.skills.findUnique({ where: { id: skillId }, select: { code: true, is_published: true } }),
     db.skill_prerequisite.findMany({ where: { skill_id: skillId }, select: { requirement_type: true, prerequisite_skill_id: true } }),
@@ -59,14 +59,14 @@ export async function skillProblems(db: Prisma.TransactionClient, skillId: numbe
 }
 
 /** A published skill must stay reachable and taught after any curriculum change. */
-export async function assertPublishedSkillValid(db: Prisma.TransactionClient, skillId: number | null | undefined) {
+export async function assertPublishedSkillValid(db: CurriculumDb, skillId: number | null | undefined) {
   if (!skillId) return;
   const problems = await skillProblems(db, skillId);
   if (problems.length)
     throw createAppError("VALIDATION_ERROR", "Change would strand a published skill", { status: 409, details: problems });
 }
 
-export async function assertSkillsOfLessonValid(db: Prisma.TransactionClient, lessonId: number) {
+export async function assertSkillsOfLessonValid(db: CurriculumDb, lessonId: number) {
   // A lesson also teaches the skills of its activities, mapped or not:
   // unpublishing it can strand a published skill whose only published
   // content is an activity inside this lesson.
