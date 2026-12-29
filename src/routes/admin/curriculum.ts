@@ -6,7 +6,7 @@ import { createAppError } from "../../lib/errors";
 import { paginationQuery, toPageMeta, toSkipTake } from "../../lib/pagination";
 import { prisma } from "../../lib/prisma";
 import { sendResponse } from "../../lib/response";
-import { findCycle, layers } from "../../lib/prerequisiteGraph";
+import { findCycle, findCycleThrough, layers } from "../../lib/prerequisiteGraph";
 import { curriculumTransaction, lockCurriculumRow } from "../../lib/curriculumTransaction";
 import { assertPublishedLessonValid, assertPublishedSkillValid, assertSkillsOfLessonValid, lessonPublishProblems, skillProblems, type CurriculumDb } from "../../lib/curriculumInvariants";
 import { idParam } from "../../lib/schema";
@@ -388,7 +388,7 @@ adminCurriculumRouter.put("/skills/:skillId/prerequisites", validate(setPrereqs)
       where: { NOT: { skill_id: skillId } },
       select: { skill_id: true, prerequisite_skill_id: true },
     });
-    if (findCycle([...edges, ...list.map((x) => ({ skill_id: skillId, prerequisite_skill_id: x.prerequisite_skill_id }))]))
+    if (findCycleThrough([...edges, ...list.map((x) => ({ skill_id: skillId, prerequisite_skill_id: x.prerequisite_skill_id }))], skillId))
       throw createAppError("PREREQUISITE_CYCLE");
     const before = await tx.skill_prerequisite.findMany({ where: { skill_id: skillId }, select: { prerequisite_skill_id: true, requirement_type: true } });
     await tx.skill_prerequisite.deleteMany({ where: { skill_id: skillId } });
