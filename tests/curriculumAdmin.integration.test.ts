@@ -773,5 +773,4 @@ test("students get ordering steps reordered; the admin keeps the authored order"
   assert.deepEqual([...order(student)].sort(), steps);
   assert.deepEqual(order(await req("GET", `/admin/activities/${activity.id}`, adminToken)), steps);
   await prisma.activities.delete({ where: { id: activity.id } });
-  await prisma.lesson.delete({ where: { id: lesson.id } });
-});
+  await prisma.lesson.delete({ where: { id: lesson.id } }); });  test("domain delete race gives one 204 and one 404; student published filter is refused", { skip: !enabled }, async () => {   const domain = await req("POST", "/admin/domains", adminToken, { code: "X" + suffix, title_ar: "Domain", title_en: "Race domain" });   assert.equal(domain.status, 201);   const path = "/admin/domains/" + domain.json.data.id;   const results = await Promise.all([req("DELETE", path, adminToken), req("DELETE", path, adminToken)]);   assert.deepEqual(results.map((r) => r.status).sort(), [204, 404]);   assert.equal((await req("GET", "/activities?published=false", studentToken)).status, 400);   assert.equal((await req("GET", "/activities?published=true", studentToken)).status, 400); });
