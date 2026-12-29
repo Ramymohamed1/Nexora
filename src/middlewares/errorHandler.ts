@@ -8,6 +8,25 @@ import { zodIssuesToDetails } from "./validate";
 const prop = (value: unknown, key: string): unknown =>
   typeof value === "object" && value !== null ? (value as Record<string, unknown>)[key] : undefined;
 
+/**
+ * Columns behind a unique violation. With a driver adapter (@prisma/adapter-pg) Prisma leaves
+ * meta.target empty and reports the constraint under meta.driverAdapterError instead.
+ */
+function uniqueFields(meta: unknown): string[] {
+  const target = prop(meta, "target");
+  if (Array.isArray(target)) return target.map(String);
+  const cause = prop(prop(meta, "driverAdapterError"), "cause");
+  const constraint = prop(cause, "constraint");
+  const fields = prop(constraint, "fields");
+  if (Array.isArray(fields)) return fields.map((f) => String(f).replace(/"/g, ""));
+  // Only the index name is known: PostgreSQL names these <table>_<column>_key.
+  const index = prop(constraint, "index");
+  const prefix = `${String(prop(cause, "table"))}_`;
+  return typeof index === "string" && index.startsWith(prefix) && index.endsWith("_key")
+    ? [index.slice(prefix.length, -"_key".length)]
+    : [];
+}
+
 /** Turns anything that was thrown into an AppError. Unknown errors become INTERNAL_ERROR. */
 function normalizeError(err: unknown): AppError {
   if (isAppError(err)) return err;
@@ -36,8 +55,7 @@ function normalizeError(err: unknown): AppError {
 
   // Prisma: unique value already used (e.g. a duplicate code) -> 409.
   if (name === "PrismaClientKnownRequestError" && prop(err, "code") === "P2002") {
-    const target = prop(prop(err, "meta"), "target");
-    const fields = Array.isArray(target) ? target.map(String) : [];
+    const fields = uniqueFields(prop(err, "meta"));
     return createAppError("VALIDATION_ERROR", "This value already exists", {
       status: 409,
       details: fields.map((field) => ({ field, message: "already exists" })),

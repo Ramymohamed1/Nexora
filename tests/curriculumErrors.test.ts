@@ -1,0 +1,48 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+process.env.DATABASE_URL ??= "postgresql://unused:unused@localhost:5432/unused";
+process.env.JWT_ACCESS_SECRET ??= "unit-test-secret-32-characters!!!!";
+
+/** Sends one thrown error through the real app and returns the HTTP answer. */
+async function answer(thrown: unknown) {
+  const { Router } = await import("express");
+  const { createApp } = await import("../src/app");
+  const router = Router();
+  router.get("/boom", () => {
+    throw thrown;
+  });
+  const server = createApp(router).listen(0);
+  try {
+    const { port } = server.address() as { port: number };
+    const res = await fetch(`http://127.0.0.1:${port}/api/v1/boom`);
+    return { status: res.status, body: (await res.json()) as { details?: unknown } };
+  } finally {
+    server.close();
+  }
+}
+
+test("duplicate value names the field (driver adapter error shape)", async () => {
+  const err = Object.assign(new Error("unique"), {
+    name: "PrismaClientKnownRequestError",
+    code: "P2002",
+    meta: { driverAdapterError: { cause: { constraint: { index: "domains_code_key" }, table: "domains" } } },
+  });
+  const res = await answer(err);
+  assert.equal(res.status, 409);
+  assert.deepEqual(res.body.details, [{ field: "code", message: "already exists" }]);
+});
+
+test("a write that cannot start a transaction is a retryable 409, not a 500", async () => {
+  const { prisma } = await import("../src/lib/prisma");
+  const { curriculumTransaction } = await import("../src/lib/curriculumTransaction");
+  const original = prisma.$transaction;
+  (prisma as any).$transaction = async () => {
+    throw new Error("Transaction API error: Unable to start a transaction in the given time.");
+  };
+  try {
+    await assert.rejects(curriculumTransaction(async () => 1), { status: 409 });
+  } finally {
+    (prisma as any).$transaction = original;
+  }
+});

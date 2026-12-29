@@ -19,7 +19,9 @@ export async function curriculumTransaction<T>(fn: (tx: Prisma.TransactionClient
     );
   } catch (err) {
     const msg = err instanceof Error ? err.message : "";
-    if (/lock timeout|55P03|canceling statement due to lock timeout/i.test(msg)) {
+    // "Unable to start a transaction" (P2028): every pooled connection was busy waiting for
+    // the curriculum lock. Nothing ran, so it is the same retryable conflict as a lock timeout.
+    if (/lock timeout|55P03|Unable to start a transaction in the given time/i.test(msg)) {
       const { createAppError } = await import("./errors");
       throw createAppError("VALIDATION_ERROR", "A conflicting write is in progress; retry", { status: 409, cause: err });
     }
