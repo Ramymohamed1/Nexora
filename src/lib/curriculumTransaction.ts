@@ -21,7 +21,9 @@ export async function curriculumTransaction<T>(fn: (tx: Prisma.TransactionClient
     const msg = err instanceof Error ? err.message : "";
     // "Unable to start a transaction" (P2028): every pooled connection was busy waiting for
     // the curriculum lock. Nothing ran, so it is the same retryable conflict as a lock timeout.
-    if (/lock timeout|55P03|Unable to start a transaction in the given time/i.test(msg)) {
+    // A deadlock (40P01) or serialization failure (40001) is likewise retryable: Postgres
+    // already rolled this transaction back, so nothing was partially applied.
+    if (/lock timeout|55P03|deadlock detected|40P01|could not serialize access|40001|Unable to start a transaction in the given time/i.test(msg)) {
       const { createAppError } = await import("./errors");
       throw createAppError("VALIDATION_ERROR", "A conflicting write is in progress; retry", { status: 409, cause: err });
     }
@@ -51,3 +53,4 @@ export async function lockCurriculumRow(
 ): Promise<void> {
   await tx.$queryRawUnsafe(`SELECT id FROM ${LOCKABLE_TABLES[table]} WHERE id = $1 FOR UPDATE`, id);
 }
+
