@@ -49,7 +49,7 @@ export function activityPayloadProblems(type: string, payload: unknown): Problem
       problems.push({ field: "payload_json.options", message: "option ids must be unique" });
     }
   }
-  const deepFilled = (v: unknown): boolean => filled(v) || (Array.isArray(v) ? true : isObject(v) ? Object.values(v).some(deepFilled) : typeof v === "number" && Number.isFinite(v)); const hasConfig = isObject(payload.config) && deepFilled(payload.config);
+  const deepFilled = (v: unknown): boolean => filled(v) || (Array.isArray(v) ? v.some(deepFilled) : isObject(v) ? Object.entries(v).some(([k, x]) => !["type", "status", "version", "id", "method"].includes(k) && deepFilled(x)) : typeof v === "number" && Number.isFinite(v)); const hasConfig = isObject(payload.config) && deepFilled(payload.config);
 
   // The shape decides, not the type name: a troubleshooting question is often a plain multiple choice,
   // and a simulation is worked on rather than answered. Judging by type alone would refuse real content.
@@ -64,7 +64,7 @@ export function activityPayloadProblems(type: string, payload: unknown): Problem
     if (withoutText.length > 0) {
       problems.push({ field: "payload_json.options", message: `${withoutText.length} option(s) have no text` });
     }
-    const optionTexts = options.map((o) => [o.text_en, o.text_ar].filter(filled).map((s) => String(s).trim().toLowerCase()).join("|")).filter(Boolean); if (new Set(optionTexts).size !== optionTexts.length) problems.push({ field: "payload_json.options", message: "option texts must be unique" }); const correct = options.filter((option) => option.correct === true);
+    let duplicateText = false; for (const lang of ["text_en", "text_ar"] as const) { const texts = options.map((o) => o[lang]).filter(filled).map((s) => String(s).trim().toLowerCase().replace(/\s+/g, " ")); if (new Set(texts).size !== texts.length) duplicateText = true; } if (duplicateText) problems.push({ field: "payload_json.options", message: "option texts must be unique in each language" }); const correct = options.filter((option) => option.correct === true);
     if (correct.length === 0) {
       problems.push({ field: "payload_json.options", message: "no option is marked correct, so the answer cannot be graded" });
     }
