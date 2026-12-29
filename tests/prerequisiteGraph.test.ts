@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { findCycle, layers, prerequisitesOf, type PrerequisiteEdge } from "../src/lib/prerequisiteGraph";
+import { findCycle, findCycleThrough, layers, prerequisitesOf, type PrerequisiteEdge } from "../src/lib/prerequisiteGraph";
 
 const edge = (skill_id: number, prerequisite_skill_id: number): PrerequisiteEdge => ({ skill_id, prerequisite_skill_id });
 
@@ -63,4 +63,28 @@ test("layers handle a long chain", () => {
   assert.equal(result.length, 200);
   assert.deepEqual(result[0], [1]);
   assert.deepEqual(result[199], [200]);
+});
+
+test("a cycle through the edited skill is found", () => {
+  // Editing 1 to require 2, while 2 already requires 3 and 3 requires 1.
+  assert.deepEqual(findCycleThrough([edge(2, 3), edge(3, 1), edge(1, 2)], 1), [1, 2, 3, 1]);
+  assert.deepEqual(findCycleThrough([edge(1, 1)], 1), [1, 1]);
+});
+
+test("a stored cycle elsewhere does not block editing an unrelated skill", () => {
+  // 3 <-> 4 is already stored (seed data); editing 1 to require 2 creates no loop through 1.
+  const edges = [edge(3, 4), edge(4, 3), edge(1, 2)];
+  assert.ok(findCycle(edges), "the stored loop is still reported for the whole graph");
+  assert.equal(findCycleThrough(edges, 1), null);
+});
+
+test("a stored cycle reachable from the edited skill is not its cycle", () => {
+  // 1 requires 2, and 2 <-> 3 is already stored: the loop does not run through 1.
+  assert.equal(findCycleThrough([edge(1, 2), edge(2, 3), edge(3, 2)], 1), null);
+});
+
+test("a cycle through the edited skill is found beside a stored cycle elsewhere", () => {
+  // The unrelated 4 <-> 5 loop must not mask 1 -> 2 -> 3 -> 1, whichever is walked first.
+  const edges = [edge(4, 5), edge(5, 4), edge(1, 2), edge(2, 3), edge(3, 1)];
+  assert.deepEqual(findCycleThrough(edges, 1), [1, 2, 3, 1]);
 });
