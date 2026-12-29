@@ -37,7 +37,7 @@ const HIDDEN_ANYWHERE = new Set([
 const HIDDEN_TOKENS = new Set([
   "answer", "answers", "correct", "solution", "solutions", "brief", "briefs",
   "explanation", "explanations", "feedback", "misconception", "misconceptions",
-  "scoring", "grading",
+  "scoring", "grading", "expected", "rationale", "correctness",
 ]);
 
 /** Spelling-insensitive key: requiredOrder, Required_Order and required-order are one name. */
