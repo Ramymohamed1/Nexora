@@ -83,3 +83,40 @@ export function layers(edges: PrerequisiteEdge[], skillIds: number[]): number[][
   }
   return out;
 }
+
+/**
+ * The first cycle that runs through `skillId`, as [skillId, ...between, skillId], or null when no
+ * prerequisite chain from `skillId` leads back to it. A cycle stored elsewhere in the graph - even
+ * one reachable from `skillId` - is not returned: editing one skill must not be refused for a loop
+ * it does not take part in, so the write path checks only the skill being edited.
+ */
+export function findCycleThrough(edges: PrerequisiteEdge[], skillId: number): number[] | null {
+  const next = prerequisitesOf(edges);
+  // Breadth-first from skillId's prerequisites, looking for a chain back to skillId. `parent`
+  // doubles as the visited set, so a stored cycle that does not pass through skillId is walked
+  // once and then left alone instead of looping forever or being reported as this skill's cycle.
+  const parent = new Map<number, number>();
+  const queue: number[] = [];
+  for (const dependency of next.get(skillId) ?? []) {
+    if (dependency === skillId) return [skillId, skillId];
+    if (!parent.has(dependency)) {
+      parent.set(dependency, skillId);
+      queue.push(dependency);
+    }
+  }
+  for (let head = 0; head < queue.length; head++) {
+    const node = queue[head];
+    for (const dependency of next.get(node) ?? []) {
+      if (dependency === skillId) {
+        const path = [node];
+        while (path[0] !== skillId) path.unshift(parent.get(path[0])!);
+        return [...path, skillId];
+      }
+      if (!parent.has(dependency)) {
+        parent.set(dependency, node);
+        queue.push(dependency);
+      }
+    }
+  }
+  return null;
+}
