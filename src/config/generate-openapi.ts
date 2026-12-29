@@ -1083,7 +1083,7 @@ add('/diagnostics/sessions/{sessionId}/complete', 'post', 'Assessments', 'Comple
 // ===== Activities & attempts =====
 add('/activities', 'get', 'Activities', 'List activities by lesson, skill, or question set', {
   roles: S,
-  params: [queryParam('lessonId', INT_ID), queryParam('skillId', INT_ID), queryParam('questionSet', ref('QuestionSet')), queryParam('published', bool())],
+  params: [queryParam('lessonId', INT_ID), queryParam('skillId', INT_ID), queryParam('questionSet', ref('QuestionSet'))],
   page: true,
   resp: okPage(ref('StudentActivity')),
   errors: { '403': 'PREMIUM_REQUIRED for premium lessons without an active subscription' },
