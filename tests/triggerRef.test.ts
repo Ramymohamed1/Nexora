@@ -24,6 +24,29 @@ test("prefixed seed format accepted, bare normalised, correct refused", () => {
   assert.ok(normaliseTriggerRef("verify:nope", sim).problem);
 });
 
+test("payload values that cannot be converted to a string are skipped, not thrown on", () => {
+  // Parsed from JSON, as in a request body: String() throws on each of these.
+  const bad = JSON.parse('{"toString": 1}');
+  const cases: [string, unknown, string][] = [
+    ["option id", { options: [{ id: bad }] }, "x"],
+    ["array option id", { options: [{ id: [bad] }] }, "x"],
+    ["option flag", { options: [{ id: "a", correct: bad }] }, "x"],
+    ["wrong action id", { wrong_actions: [{ id: bad }] }, "x"],
+    ["wrong action entry", { wrong_actions: [bad] }, "x"],
+    ["marked item id", { wrong_actions: ["x"], items: [{ id: bad, correct: true }] }, "action:zzz"],
+    ["required link id", { required_links: [{ id: bad }] }, "x"],
+    ["section id", { verify: [{ id: bad }] }, "verify:x"],
+    ["forbidden link end a", { forbidden_links: [{ a: bad, b: "x" }] }, "forbidden_links:x"],
+    ["forbidden link end b", { forbidden_links: [{ a: "x", b: bad }] }, "forbidden_links:x"],
+  ];
+  for (const [name, value, ref] of cases) assert.ok(normaliseTriggerRef(ref, value).problem, name);
+
+  // A bad entry does not hide the valid ones beside it.
+  const mixed = { options: [{ id: bad }, { id: "b" }], wrong_actions: [bad, "w1"] };
+  assert.equal(normaliseTriggerRef("b", mixed).ref, "option:b");
+  assert.equal(normaliseTriggerRef("w1", mixed).ref, "action:w1");
+});
+
 test("every seed misconception mapping uses the canonical prefixed format", () => {
   const sql = readFileSync("prisma/seeds/03_hardware_activities.sql", "utf8");
   const refs = [...sql.matchAll(/INSERT INTO activity_misconception[\s\S]*?;/g)]

@@ -8,10 +8,27 @@ import { compactKey } from "./activityPayload";
 
 const FLAG_KEYS = new Set(["correct", "iscorrect", "safe", "issafe"]);
 
+/**
+ * String(value), or undefined when the value cannot be converted. payload_json is free-form, and
+ * JSON such as {"toString": 1} makes String() throw a TypeError, which surfaced as a 500.
+ */
+function asText(value: unknown): string | undefined {
+  try {
+    return String(value);
+  } catch {
+    return undefined;
+  }
+}
+
+function addId(ids: Set<string>, value: unknown): void {
+  const id = asText(value);
+  if (id !== undefined) ids.add(id);
+}
+
 /** True when an item is marked as the right one, however the flag is spelled. */
 function isMarkedCorrect(item: object): boolean {
   return Object.entries(item).some(
-    ([k, v]) => FLAG_KEYS.has(compactKey(k)) && (v === true || v === 1 || String(v).toLowerCase() === "true"),
+    ([k, v]) => FLAG_KEYS.has(compactKey(k)) && (v === true || v === 1 || asText(v)?.toLowerCase() === "true"),
   );
 }
 
@@ -21,7 +38,7 @@ function markedIds(payload: unknown): Set<string> {
   const scan = (v: unknown) => {
     if (Array.isArray(v)) return v.forEach(scan);
     if (v && typeof v === "object") {
-      if ("id" in v && isMarkedCorrect(v)) ids.add(String((v as { id: unknown }).id));
+      if ("id" in v && isMarkedCorrect(v)) addId(ids, (v as { id: unknown }).id);
       Object.values(v).forEach(scan);
     }
   };
@@ -37,7 +54,7 @@ export function payloadTriggerIds(payload: unknown): { wrongOptions: Set<string>
   const options = Array.isArray(p.options) ? p.options : [];
   for (const o of options) {
     if (o && typeof o === "object" && "id" in o) {
-      (isMarkedCorrect(o) ? correctOptions : wrongOptions).add(String((o as any).id));
+      addId(isMarkedCorrect(o) ? correctOptions : wrongOptions, (o as any).id);
     }
   }
   const collect = (v: unknown) => {
@@ -47,7 +64,7 @@ export function payloadTriggerIds(payload: unknown): { wrongOptions: Set<string>
       for (const k of ["wrong_actions", "misconception_actions"]) {
         const list = o[k];
         if (Array.isArray(list))
-          for (const a of list) wrongActions.add(String(typeof a === "object" && a ? (a as any).id ?? a : a));
+          for (const a of list) addId(wrongActions, typeof a === "object" && a ? (a as any).id ?? a : a);
       }
       Object.values(o).forEach(collect);
     }
@@ -89,7 +106,7 @@ function correctAnswerIds(payload: unknown): Set<string> {
   const collectLinks = (v: unknown) => {
     for (const link of Array.isArray(v) ? v : []) {
       const id = (link as { id?: unknown } | null)?.id;
-      if (id !== undefined) ids.add(String(id));
+      if (id !== undefined) addId(ids, id);
     }
   };
   const scan = (v: unknown) => {
@@ -154,12 +171,15 @@ export function normaliseTriggerRef(ref: string, payload: unknown): { ref?: stri
             const collectIds = (x: unknown) => {
               if (Array.isArray(x)) return x.forEach(collectIds);
               if (x && typeof x === "object" && "id" in x) {
-                sectionIds.add(String((x as any).id));
-                if (String((x as any).id) === id && isMarkedCorrect(x)) correctInSection = true;
+                addId(sectionIds, (x as any).id);
+                if (asText((x as any).id) === id && isMarkedCorrect(x)) correctInSection = true;
               }
               // forbidden_links entries are {a, b} pairs referenced as "a-b".
-              if (x && typeof x === "object" && "a" in x && "b" in x)
-                sectionIds.add(`${(x as any).a}-${(x as any).b}`);
+              if (x && typeof x === "object" && "a" in x && "b" in x) {
+                const a = asText((x as any).a);
+                const b = asText((x as any).b);
+                if (a !== undefined && b !== undefined) sectionIds.add(`${a}-${b}`);
+              }
             };
             collectIds(val);
           }

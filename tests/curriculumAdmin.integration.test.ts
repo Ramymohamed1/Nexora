@@ -690,3 +690,29 @@ test("create rules, premium visibility and refused input", { skip: !enabled }, a
   assert.equal(locked.json.code, "PREMIUM_REQUIRED");
 });
 const base_url = () => `${base}/api/v1`;
+
+test("non-scalar payload ids give a 422 on mapping and payload edits, not a 500", { skip: !enabled }, async () => {
+  const post = async (path: string, body: unknown) => {
+    const res = await req("POST", path, adminToken, body);
+    assert.equal(res.status, 201, path);
+    return res.json.data.id as number;
+  };
+  const domain_id = await post("/admin/domains", { code: `N${suffix}`, title_ar: "مجال", title_en: "Domain" });
+  const competency_id = await post("/admin/competencies", { domain_id, title_ar: "كفاءة", title_en: "Comp" });
+  const skill_id = await post("/admin/skills", { competency_id, code: `NS${suffix}`, title_ar: "مهارة", title_en: "Skill" });
+  const misconception_id = await post("/admin/misconceptions", { skill_id, code: `NM${suffix}`, description_ar: "خطأ", description_en: "Wrong" });
+  const activity = (payload_json: unknown) =>
+    post("/admin/activities", { skill_id, type: "single_choice", question_set: "diagnostic", payload_json });
+  const map = (id: number, trigger_ref: string) =>
+    req("PUT", `/admin/activities/${id}/misconceptions`, adminToken, { mappings: [{ misconception_id, trigger_ref }] });
+
+  const bad = { options: [{ id: { toString: 1 } }] };
+  assert.equal((await map(await activity(bad), "x")).status, 422);
+
+  const mapped = await activity(quizPayload);
+  assert.equal((await map(mapped, "b")).status, 200);
+  assert.equal((await req("PATCH", `/admin/activities/${mapped}`, adminToken, { payload_json: bad })).status, 422);
+  // The refused edit is rolled back.
+  const after = await req("GET", `/admin/activities/${mapped}`, adminToken);
+  assert.deepEqual(after.json.data.payload_json, quizPayload);
+});
