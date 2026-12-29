@@ -159,3 +159,4 @@ skills-lock.json
 /media/
 # Local test tokens (npm run dev:tokens > dev-tokens.local.txt)
 dev-tokens.local.txt
+.vscode/
