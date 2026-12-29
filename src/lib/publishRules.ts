@@ -49,7 +49,7 @@ export function activityPayloadProblems(type: string, payload: unknown): Problem
       problems.push({ field: "payload_json.options", message: "option ids must be unique" });
     }
   }
-  const deepFilled = (v: unknown): boolean => filled(v) || (Array.isArray(v) ? v.some(deepFilled) : isObject(v) ? Object.values(v).some(deepFilled) : typeof v === "number" && Number.isFinite(v)); const hasConfig = isObject(payload.config) && deepFilled(payload.config);
+  const deepFilled = (v: unknown): boolean => filled(v) || (Array.isArray(v) ? true : isObject(v) ? Object.values(v).some(deepFilled) : typeof v === "number" && Number.isFinite(v)); const hasConfig = isObject(payload.config) && deepFilled(payload.config);
 
   // The shape decides, not the type name: a troubleshooting question is often a plain multiple choice,
   // and a simulation is worked on rather than answered. Judging by type alone would refuse real content.
