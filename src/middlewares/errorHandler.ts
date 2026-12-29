@@ -67,8 +67,9 @@ function normalizeError(err: unknown): AppError {
     return createAppError("VALIDATION_ERROR", "A referenced record does not exist", { cause: err });
   }
 
-  // Express static: missing media file / forbidden path.
+  // Express router/static: malformed URI (URIError), missing media file / forbidden path.
   const status = prop(err, "status");
+  if (status === 400) return createAppError("VALIDATION_ERROR", undefined, { cause: err });
   if (status === 404) return createAppError("NOT_FOUND", undefined, { cause: err });
   if (status === 403) return createAppError("FORBIDDEN", undefined, { cause: err });
 
