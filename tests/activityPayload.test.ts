@@ -55,3 +55,22 @@ test("cleanText rejects NUL and lone surrogates, accepts real unicode", async ()
   assert.equal(cleanText("bad \ud800"), false);
   assert.equal(cleanText("bad \udc00"), false);
 });
+
+test("a future rubric answer key never reaches students, under any spelling", () => {
+  const out = publicPayload({
+    stem_en: "?",
+    rubric: { criteria: [{ id: "a", points: 2 }] },
+    rubrics: [{ id: "a" }],
+    grading_rubric: "a",
+    rubricCriteria: [{ id: "a" }],
+    checks: [{ label: "x", rubric_en: "full marks for a", Rubric: "a" }],
+    config: { items: [{ id: "a" }], rubric: { pass: 6 }, gradingRubricAr: "a" },
+  }) as any;
+  assert.equal(out.stem_en, "?");
+  assert.equal(out.rubric, undefined);
+  assert.equal(out.rubrics, undefined);
+  assert.equal(out.grading_rubric, undefined);
+  assert.equal(out.rubricCriteria, undefined);
+  assert.deepEqual(out.checks, [{ label: "x" }]);
+  assert.deepEqual(out.config, { items: [{ id: "a" }] });
+});
