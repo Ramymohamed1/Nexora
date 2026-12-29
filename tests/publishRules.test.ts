@@ -79,7 +79,7 @@ test("a simulation without a config is refused", () => {
 });
 
 test("a simulation without scoring is refused", () => {
-  const problems = activityPayloadProblems("simulation", { instructions_en: "Drag the labels", config: { items: [] }, success_criteria_en: "6 of 8" });
+  const problems = activityPayloadProblems("simulation", { instructions_en: "Drag the labels", config: { items: [{ id: "a", label: "A" }] }, success_criteria_en: "6 of 8" });
   assert.match(problems[0].message, /needs a scoring block/);
 });
 
@@ -244,5 +244,4 @@ test("every seeded activity passes the publish rules (seed vs publish rules)", (
     });
     if (problems.length) failures.push(`activity ${r[0]} (${r[3]}/${r[4]}): ${problems.map((p) => p.message).join("; ")}`);
   }
-  assert.deepEqual(failures, []);
-});
+  assert.deepEqual(failures, []); }); test("duplicate option text in one language is refused even when the other differs", () => { const mk = (options: unknown[]) => activityPayloadProblems("single_choice", { stem_en: "q", options }); const dup = (p: { message: string }) => /unique in each language/.test(p.message); assert.ok(mk([{ id: "a", text_en: "Same", text_ar: "one", correct: true }, { id: "b", text_en: " same ", text_ar: "two" }]).some(dup)); assert.ok(mk([{ id: "a", text_en: "A", text_ar: "same", correct: true }, { id: "b", text_en: "B", text_ar: "same" }]).some(dup)); assert.deepEqual(mk([{ id: "a", text_en: "A", text_ar: "one", correct: true }, { id: "b", text_en: "B", text_ar: "two" }]), []); }); test("hollow scoring and config blocks are refused", () => { for (const scoring of [{}, { nested: [] }, { nested: [{}] }, { method: "placements" }, { type: "simulation", status: "draft" }]) { const problems = activityPayloadProblems("simulation", { instructions_en: "Drag", config: { items: [{ id: "a", label: "A" }] }, scoring, success_criteria_en: "6 of 8" }); assert.ok(problems.some((p) => p.field === "payload_json.scoring"), JSON.stringify(scoring)); } const hollowConfig = activityPayloadProblems("simulation", { instructions_en: "Drag", config: { items: [] }, scoring: { pass_threshold: 6 }, success_criteria_en: "6 of 8" }); assert.ok(hollowConfig.some((p) => p.field === "payload_json.config")); });
