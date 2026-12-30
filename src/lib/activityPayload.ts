@@ -23,13 +23,18 @@ const TOP_LEVEL_HIDDEN = new Set([
  */
 export const ANSWER_FLAG_KEYS = [
   "correct", "is_correct", "safe", "is_safe", "is_true", "is_valid", "correctness",
+  "right", "is_right", "valid", "pass", "passing", "is_pass", "is_passing",
+  "is_answer", "true_answer",
   "points_to_fault", "hidden_fault", "planted_problems",
 ];
 /** Keys whose value names the right item(s) by id. */
 export const ANSWER_REFERENCE_KEYS = ["hidden_fault", "planted_problems"];
 
+// Negative answer markers are hidden from students but do not mark an item as correct.
+const WRONG_FLAG_KEYS = ["wrong", "is_wrong"];
+
 const HIDDEN_ANYWHERE = new Set([
-  ...ANSWER_FLAG_KEYS, "misconception",
+  ...ANSWER_FLAG_KEYS, ...WRONG_FLAG_KEYS, "misconception",
   "answer", "also_accept", "answer_total_egp",
   // Answer keys under non-standard names, incl. config.answer / config.scoring.
   "correct_answer", "correct_option_id", "correctOptionId", "answerKey",

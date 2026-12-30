@@ -30,6 +30,74 @@ test("A1: every answer flag is hidden from students and refused as a trigger", (
   }
 });
 
+test("A1b: compact answer-marker aliases are hidden and correct aliases are refused as triggers", () => {
+  const positive = [
+    "right", "is_right", "isRight", "IS-RIGHT",
+    "valid", "Valid",
+    "pass", "passing", "is_pass", "isPass", "is_passing", "isPassing",
+    "is_answer", "true_answer", "isAnswer", "trueAnswer",
+  ];
+
+  for (const key of positive) {
+    const payload = flagged(key);
+    const item = (publicPayload(payload) as any).config.hypotheses.find((h: any) => h.id === "h1");
+    assert.equal(item[key], undefined, `student payload: ${key}`);
+    assert.match(
+      normaliseTriggerRef("hypotheses:h1", payload).problem ?? "accepted",
+      /is the correct answer/,
+      `trigger validation: ${key}`,
+    );
+  }
+
+  // A stringified numeric flag is equivalent to numeric 1 for trigger validation.
+  for (const value of [true, 1, "true", "correct", "1"]) {
+    const payload = {
+      task_en: "t",
+      config: {
+        hypotheses: [{ id: "h1", isRight: value }, { id: "h2" }],
+      },
+    };
+    assert.match(
+      normaliseTriggerRef("hypotheses:h1", payload).problem ?? "accepted",
+      /is the correct answer/,
+      `isRight=${String(value)}`,
+    );
+  }
+
+  // Negative markers are hidden, but do not turn a wrong item into a correct one.
+  for (const key of ["wrong", "is_wrong", "isWrong", "IS-WRONG"]) {
+    const payload = flagged(key);
+    const item = (publicPayload(payload) as any).config.hypotheses.find((h: any) => h.id === "h1");
+    assert.equal(item[key], undefined, `student payload: ${key}`);
+    assert.equal(normaliseTriggerRef("hypotheses:h1", payload).ref, "hypotheses:h1", key);
+  }
+
+  // Compact/case aliases must also be removed when the payload is JSON encoded.
+  const encoded = publicPayload({
+    details_json: JSON.stringify({
+      config: {
+        "IS-RIGHT": true,
+        is_wrong: true,
+        passing: true,
+        true_answer: true,
+      },
+    }),
+  }) as any;
+  assert.deepEqual(JSON.parse(encoded.details_json), { config: {} });
+
+  // The same guarantee holds for double-encoded JSON.
+  const doubleEncoded = publicPayload({
+    details_json: JSON.stringify(JSON.stringify({
+      config: {
+        isRight: true,
+        "I_S-RIGHT": true,
+        is_wrong: true,
+      },
+    })),
+  }) as any;
+  assert.deepEqual(JSON.parse(JSON.parse(doubleEncoded.details_json)), { config: {} });
+});
+
 test("A3/A4: the committed OpenAPI spec matches the routes", () => {
   const spec = yaml.load(readFileSync("docs/openapi.yaml", "utf8")) as any;
   const responses = (path: string, method: string) => spec.paths[path][method].responses;

@@ -6,9 +6,11 @@
  */
 import { ANSWER_FLAG_KEYS, ANSWER_REFERENCE_KEYS, compactKey } from "./activityPayload";
 
-const FLAG_KEYS = new Set(ANSWER_FLAG_KEYS.map(compactKey));
+// Positive correctness markers only. Negative `wrong` markers are hidden from
+// students, but must never be interpreted as marking an item as correct.
+const CORRECT_FLAG_KEYS = new Set(ANSWER_FLAG_KEYS.map(compactKey));
 const REFERENCE_KEYS = new Set(ANSWER_REFERENCE_KEYS.map(compactKey));
-const TRUE_VALUES = new Set(["true", "correct"]);
+const TRUE_VALUES = new Set(["true", "correct", "1"]);
 
 /**
  * String(value), or undefined when the value cannot be converted. payload_json is free-form, and
@@ -30,7 +32,7 @@ function addId(ids: Set<string>, value: unknown): void {
 /** True when an item is marked as the right one, however the flag is spelled. */
 function isMarkedCorrect(item: object): boolean {
   return Object.entries(item).some(
-    ([k, v]) => FLAG_KEYS.has(compactKey(k)) && (v === true || v === 1 || TRUE_VALUES.has(asText(v)?.toLowerCase() ?? "")),
+    ([k, v]) => CORRECT_FLAG_KEYS.has(compactKey(k)) && (v === true || v === 1 || TRUE_VALUES.has(asText(v)?.toLowerCase() ?? "")),
   );
 }
 
