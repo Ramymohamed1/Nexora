@@ -1142,6 +1142,9 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/LessonSkillMapping'
+        is_locked:
+          type: boolean
+          description: 'Student lesson routes only: true when the lesson needs Premium and the caller does not have it.'
       required:
         - id
         - domain_id
@@ -7650,6 +7653,16 @@ paths:
                 success: false
                 message: Not allowed for this role or account status
                 code: FORBIDDEN
+        '409':
+          description: A conflicting write is in progress; retry
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: A conflicting write is in progress; retry
+                code: VALIDATION_ERROR
   /admin/domains/{domainId}:
     get:
       tags:
@@ -8044,6 +8057,16 @@ paths:
                 success: false
                 message: Resource not found
                 code: NOT_FOUND
+        '409':
+          description: A conflicting write is in progress; retry
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: A conflicting write is in progress; retry
+                code: VALIDATION_ERROR
     delete:
       tags:
         - Admin
@@ -9165,14 +9188,14 @@ paths:
                 message: Resource not found
                 code: NOT_FOUND
         '409':
-          description: Lesson is in use
+          description: Lesson is in use, deleting it would strand a published skill, or a conflicting write is in progress
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Lesson is in use
+                message: Lesson is in use, deleting it would strand a published skill, or a conflicting write is in progress
                 code: VALIDATION_ERROR
   /admin/lessons/{lessonId}/publish:
     post:
@@ -9249,6 +9272,16 @@ paths:
                 success: false
                 message: Resource not found
                 code: NOT_FOUND
+        '409':
+          description: Publishing would strand a published skill, or a conflicting write is in progress
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Publishing would strand a published skill, or a conflicting write is in progress
+                code: VALIDATION_ERROR
         '422':
           description: LESSON_NOT_PUBLISHABLE (missing content, quiz or practical activity)
           content:
@@ -9763,14 +9796,14 @@ paths:
                 message: Resource not found
                 code: NOT_FOUND
         '409':
-          description: Activity is in use
+          description: Activity is in use, deleting it would break a published lesson or strand a published skill, or a conflicting write is in progress
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Activity is in use
+                message: Activity is in use, deleting it would break a published lesson or strand a published skill, or a conflicting write is in progress
                 code: VALIDATION_ERROR
   /admin/activities/{activityId}/hints:
     put:
@@ -9866,15 +9899,15 @@ paths:
                 message: A hint with student usage cannot be removed
                 code: VALIDATION_ERROR
         '422':
-          description: Hints are not allowed for diagnostic, challenge or quiz activities
+          description: 'HINTS_NOT_ALLOWED: hints are not allowed for diagnostic, challenge or quiz activities'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Hints are not allowed for diagnostic, challenge or quiz activities
-                code: VALIDATION_ERROR
+                message: 'HINTS_NOT_ALLOWED: hints are not allowed for diagnostic, challenge or quiz activities'
+                code: HINTS_NOT_ALLOWED
   /admin/activities/{activityId}/misconceptions:
     put:
       tags:
@@ -9958,6 +9991,16 @@ paths:
                 success: false
                 message: Resource not found
                 code: NOT_FOUND
+        '409':
+          description: A conflicting write is in progress; retry
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: A conflicting write is in progress; retry
+                code: VALIDATION_ERROR
         '422':
           description: trigger_ref is invalid, is the correct answer, or is too long after normalisation
           content:
