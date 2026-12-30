@@ -172,7 +172,7 @@ test("unpublishing a lesson cannot strand a skill taught only by its activities"
   assert.equal((await req("PATCH", `/admin/lessons/${lessonId}`, adminToken, { is_published: false })).status, 409);
 });
 
-test("student lesson skill filter includes published activity skills but excludes unpublished activities", { skip: !enabled }, async () => {
+test("student lesson skill filter excludes draft skills and unpublished activities but includes published skills", { skip: !enabled }, async () => {
   const activitySkill = await req("POST", "/admin/skills", adminToken, {
     competency_id: ids.comp, code: `AS${suffix}`, title_ar: "x", title_en: "Activity skill",
   });
@@ -206,7 +206,19 @@ test("student lesson skill filter includes published activity skills but exclude
 
   assert.equal((await req("POST", `/admin/lessons/${lessonId}/publish`, adminToken)).status, 200);
 
-  // Activity skill has no lesson_skill row; its published activities make the lesson match.
+  // Draft skills are not an oracle: neither a published activity nor a lesson_skill
+  // mapping may make the lesson discoverable by a draft skill id.
+  for (const draftSkillId of [activitySkillId, mappedSkillId]) {
+    const byDraftSkill = await req("GET", `/curriculum/lessons?skillId=${draftSkillId}`, studentToken);
+    assert.equal(byDraftSkill.status, 200);
+    assert.deepEqual(byDraftSkill.json.data, []);
+    assert.equal(byDraftSkill.json.meta.total, 0);
+  }
+
+  assert.equal((await req("PATCH", `/admin/skills/${activitySkillId}`, adminToken, { is_published: true })).status, 200);
+  assert.equal((await req("PATCH", `/admin/skills/${mappedSkillId}`, adminToken, { is_published: true })).status, 200);
+
+  // Activity skill has no lesson_skill row; once published, its published activities make the lesson match.
   const byPublishedActivitySkill = await req("GET", `/curriculum/lessons?skillId=${activitySkillId}`, studentToken);
   assert.ok(byPublishedActivitySkill.json.data.some((row: any) => row.id === lessonId));
 
@@ -214,7 +226,7 @@ test("student lesson skill filter includes published activity skills but exclude
   const byUnpublishedActivitySkill = await req("GET", `/curriculum/lessons?skillId=${unpublishedActivitySkillId}`, studentToken);
   assert.ok(!byUnpublishedActivitySkill.json.data.some((row: any) => row.id === lessonId));
 
-  // The explicit lesson_skill path remains supported.
+  // The explicit lesson_skill path remains supported once the skill is published.
   const byMappedSkill = await req("GET", `/curriculum/lessons?skillId=${mappedSkillId}`, studentToken);
   assert.ok(byMappedSkill.json.data.some((row: any) => row.id === lessonId));
 });

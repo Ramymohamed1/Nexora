@@ -92,8 +92,8 @@ curriculumRouter.get("/lessons", anyRole, validate(lessonsQuery), async (req, re
     ...(q.unit ? { unit: q.unit } : {}),
     ...(q.skillId ? {
       OR: [
-        { lesson_skill: { some: { skill_id: q.skillId } } },
-        { activities: { some: { skill_id: q.skillId, is_published: true } } },
+        { lesson_skill: { some: { skill_id: q.skillId, skills: { is_published: true } } } },
+        { activities: { some: { skill_id: q.skillId, is_published: true, skills: { is_published: true } } } },
       ],
     } : {}),
   };
