@@ -394,6 +394,7 @@ const schemas: Record<string, SchemaObj> = {
       is_published: bool(),
       order_index: int(),
       skills: arr(ref('LessonSkillMapping')),
+      is_locked: bool({ description: 'Student lesson routes only: true when the lesson needs Premium and the caller does not have it.' }),
     },
     ['id', 'domain_id', 'unit', 'code', 'title_ar', 'title_en', 'is_premium', 'is_published', 'order_index']
   ),
@@ -1326,8 +1327,8 @@ add('/admin/domains/{domainId}', 'get', ADM, 'Get a domain with counts', { roles
 add('/admin/competencies/{competencyId}', 'get', ADM, 'Get a competency with skill count', { roles: A, params: [pathParam('competencyId')], resp: ok(ref('AdminCompetency')) });
 add('/admin/domains', 'post', ADM, 'Create a domain', { roles: A, success: '201', body: ref('UpsertDomainRequest'), resp: ok(ref('Domain')), errors: { '409': 'Duplicate code' } });
 add('/admin/domains/{domainId}', 'patch', ADM, 'Update a domain', { roles: A, params: [pathParam('domainId')], body: ref('PatchDomainRequest'), resp: ok(ref('Domain')), errors: { '409': 'Duplicate code' } });
-add('/admin/competencies', 'post', ADM, 'Create a competency', { roles: A, success: '201', body: ref('UpsertCompetencyRequest'), resp: ok(ref('Competency')) });
-add('/admin/competencies/{competencyId}', 'patch', ADM, 'Update a competency', { roles: A, params: [pathParam('competencyId')], body: ref('PatchCompetencyRequest'), resp: ok(ref('Competency')) });
+add('/admin/competencies', 'post', ADM, 'Create a competency', { roles: A, success: '201', body: ref('UpsertCompetencyRequest'), resp: ok(ref('Competency')), errors: { '409': 'A conflicting write is in progress; retry' } });
+add('/admin/competencies/{competencyId}', 'patch', ADM, 'Update a competency', { roles: A, params: [pathParam('competencyId')], body: ref('PatchCompetencyRequest'), resp: ok(ref('Competency')), errors: { '409': 'A conflicting write is in progress; retry' } });
 add('/admin/domains/{domainId}', 'delete', ADM, 'Delete a domain', { roles: A, success: '204', params: [pathParam('domainId')], description: 'Fails with 409 while competencies, skills, lessons or awarded student achievements still belong to it.', errors: { '409': 'Domain is in use' } });
 add('/admin/competencies/{competencyId}', 'delete', ADM, 'Delete a competency', { roles: A, success: '204', params: [pathParam('competencyId')], description: 'Fails with 409 while skills still belong to it.', errors: { '409': 'Competency is in use' } });
 
@@ -1374,12 +1375,12 @@ add('/admin/lessons', 'get', ADM, 'List lessons (including unpublished)', {
 add('/admin/lessons', 'post', ADM, 'Create a lesson', { roles: A, success: '201', body: ref('UpsertLessonRequest'), resp: ok(ref('Lesson')), errors: { '409': 'Duplicate code', '422': 'LESSON_NOT_PUBLISHABLE: create unpublished first' } });
 add('/admin/lessons/{lessonId}', 'get', ADM, 'Get a lesson with content, media, activity counts and publish problems', { roles: A, params: [pathParam('lessonId')], resp: ok(ref('AdminLessonDetail')) });
 add('/admin/lessons/{lessonId}', 'patch', ADM, 'Update a lesson', { roles: A, params: [pathParam('lessonId')], body: ref('PatchLessonRequest'), resp: ok(ref('Lesson')), errors: { '409': 'Change would break the published lesson or strand a published skill, or duplicate code', '422': 'LESSON_NOT_PUBLISHABLE' } });
-add('/admin/lessons/{lessonId}', 'delete', ADM, 'Delete a lesson', { roles: A, success: '204', params: [pathParam('lessonId')], errors: { '409': 'Lesson is in use' } });
+add('/admin/lessons/{lessonId}', 'delete', ADM, 'Delete a lesson', { roles: A, success: '204', params: [pathParam('lessonId')], errors: { '409': 'Lesson is in use, deleting it would strand a published skill, or a conflicting write is in progress' } });
 add('/admin/lessons/{lessonId}/publish', 'post', ADM, 'Publish a lesson after validating content, quiz and practical activity', {
   roles: A,
   params: [pathParam('lessonId')],
   resp: ok(ref('Lesson')),
-  errors: { '422': 'LESSON_NOT_PUBLISHABLE (missing content, quiz or practical activity)' },
+  errors: { '409': 'Publishing would strand a published skill, or a conflicting write is in progress', '422': 'LESSON_NOT_PUBLISHABLE (missing content, quiz or practical activity)' },
 });
 add('/admin/lessons/{lessonId}/unpublish', 'post', ADM, 'Unpublish a lesson', { roles: A, params: [pathParam('lessonId')], resp: ok(ref('Lesson')), errors: { '409': 'Unpublishing would strand a published skill' } });
 
@@ -1392,19 +1393,19 @@ add('/admin/activities', 'get', ADM, 'List activities (including unpublished, wi
 add('/admin/activities', 'post', ADM, 'Create an activity or practical task', { roles: A, success: '201', body: ref('UpsertActivityRequest'), resp: ok(ref('AdminActivity')), errors: { '409': 'Change would break a published lesson or strand a published skill', '422': 'Violates activity rules (simulation_template, lesson_id, gradable quiz type, publishable payload)' } });
 add('/admin/activities/{activityId}', 'get', ADM, 'Get an activity with hints and misconception mappings', { roles: A, params: [pathParam('activityId')], resp: ok(ref('AdminActivity')) });
 add('/admin/activities/{activityId}', 'patch', ADM, 'Update an activity', { roles: A, params: [pathParam('activityId')], body: ref('PatchActivityRequest'), resp: ok(ref('AdminActivity')), errors: { '409': 'Change would break a published lesson, strand a published skill, or change an attempted activity', '422': 'Activity is not publishable' } });
-add('/admin/activities/{activityId}', 'delete', ADM, 'Delete an activity', { roles: A, success: '204', params: [pathParam('activityId')], errors: { '409': 'Activity is in use' } });
+add('/admin/activities/{activityId}', 'delete', ADM, 'Delete an activity', { roles: A, success: '204', params: [pathParam('activityId')], errors: { '409': 'Activity is in use, deleting it would break a published lesson or strand a published skill, or a conflicting write is in progress' } });
 add('/admin/activities/{activityId}/hints', 'put', ADM, 'Replace the activity hints (max 3)', {
   roles: A,
   params: [pathParam('activityId')],
   body: ref('UpsertHintsRequest'),
   resp: ok(arr(ref('ActivityHint'))),
-  errors: { '409': 'A hint with student usage cannot be removed', '422': 'Hints are not allowed for diagnostic, challenge or quiz activities' },
+  errors: { '409': 'A hint with student usage cannot be removed', '422': 'HINTS_NOT_ALLOWED: hints are not allowed for diagnostic, challenge or quiz activities' },
 });
 add('/admin/activities/{activityId}/misconceptions', 'put', ADM, 'Replace the misconception mappings of an activity', {
   roles: A,
   params: [pathParam('activityId')],
   body: ref('SetActivityMisconceptionsRequest'),
-  resp: ok(arr(ref('MisconceptionMapping'))), errors: { '422': 'trigger_ref is invalid, is the correct answer, or is too long after normalisation' },
+  resp: ok(arr(ref('MisconceptionMapping'))), errors: { '409': 'A conflicting write is in progress; retry', '422': 'trigger_ref is invalid, is the correct answer, or is too long after normalisation' },
 });
 
 add('/admin/misconceptions', 'get', ADM, 'List misconceptions', {

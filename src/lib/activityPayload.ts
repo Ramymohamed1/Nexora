@@ -17,15 +17,26 @@ const TOP_LEVEL_HIDDEN = new Set([
 ]);
 
 // Removed at any depth (options, simulation config, ...).
+/**
+ * Keys that mark an item as the right one. Shared with the misconception trigger validator
+ * (triggerRef.ts), so what is hidden from students is also refused as a trigger.
+ */
+export const ANSWER_FLAG_KEYS = [
+  "correct", "is_correct", "safe", "is_safe", "is_true", "is_valid", "correctness",
+  "points_to_fault", "hidden_fault", "planted_problems",
+];
+/** Keys whose value names the right item(s) by id. */
+export const ANSWER_REFERENCE_KEYS = ["hidden_fault", "planted_problems"];
+
 const HIDDEN_ANYWHERE = new Set([
-  "correct", "is_correct", "is_true", "is_valid", "correctness", "safe", "misconception",
+  ...ANSWER_FLAG_KEYS, "misconception",
   "answer", "also_accept", "answer_total_egp",
   // Answer keys under non-standard names, incl. config.answer / config.scoring.
   "correct_answer", "correct_option_id", "correctOptionId", "answerKey",
   "solution", "expected_answer", "grading", "correct_order", "scoring", "rubric", "rubrics",
   "required_order", "flexible_pairs", "goal_checks",
   "required_links", "forbidden_links", "interchangeable_links",
-  "hidden_fault", "planted_problems", "excluded", "check", "points_to_fault", "boot_order_first",
+  "excluded", "check", "boot_order_first",
 ]);
 
 // Answer keys under names nobody listed yet (answers, correctAnswer, a future

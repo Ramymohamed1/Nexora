@@ -8,7 +8,7 @@ import { paginationQuery, toPageMeta, toSkipTake } from "../../lib/pagination";
 import { prisma } from "../../lib/prisma";
 import { activityPublishProblems } from "../../lib/publishRules";
 import { curriculumTransaction, lockCurriculumRow } from "../../lib/curriculumTransaction";
-import { assertPublishedLessonValid, assertPublishedSkillValid } from "../../lib/curriculumInvariants";
+import { assertPublishedLessonValid, assertPublishedSkillValid, lessonViolations, skillViolations } from "../../lib/curriculumInvariants";
 import { sendResponse } from "../../lib/response";
 import { idParam } from "../../lib/schema";
 import { activitySelect } from "../../lib/serialize";
@@ -134,9 +134,11 @@ adminActivitiesRouter.post("/activities", validate(createActivity), async (req, 
   if (problems.length) throw createAppError("VALIDATION_ERROR", undefined, { status: 422, details: problems });
   assertPublishable(body);
   const id = await curriculumTransaction(async (tx) => {
+    const lessonBefore = await lessonViolations(tx, body.lesson_id);
+    const skillBefore = await skillViolations(tx, body.skill_id);
     const row = await tx.activities.create({ data: { lesson_id: null, ...toDb(body) } as Prisma.activitiesUncheckedCreateInput, select: { id: true } });
-    await assertPublishedLessonValid(tx, body.lesson_id);
-    await assertPublishedSkillValid(tx, body.skill_id);
+    await assertPublishedLessonValid(tx, body.lesson_id, lessonBefore);
+    await assertPublishedSkillValid(tx, body.skill_id, skillBefore);
     await audit(tx, req, "activity.create", { type: "activity", id: row.id }, { ...body, payload_json: undefined });
     return row.id;
   });
@@ -180,6 +182,10 @@ adminActivitiesRouter.patch("/activities/:activityId", validate(updateActivity),
       if (hints)
         throw createAppError("HINTS_NOT_ALLOWED", "Remove the hints first: quiz, diagnostic and challenge questions cannot have hints", { status: 422 });
     }
+    const oldLessonBefore = await lessonViolations(tx, current.lesson_id);
+    const newLessonBefore = await lessonViolations(tx, merged.lesson_id);
+    const oldSkillBefore = await skillViolations(tx, current.skill_id);
+    const newSkillBefore = await skillViolations(tx, merged.skill_id);
     await tx.activities.update({ where: { id: params.activityId }, data: toDb(body) as Prisma.activitiesUncheckedUpdateInput });
     // Existing mappings must still be valid for the new skill/payload (MS2).
     if (body.skill_id !== undefined || body.payload_json !== undefined) {
@@ -196,10 +202,10 @@ adminActivitiesRouter.patch("/activities/:activityId", validate(updateActivity),
       if (details.length) throw createAppError("VALIDATION_ERROR", undefined, { status: 422, details });
     }
     // Moving/unpublishing/breaking an activity must not strand its old or new lesson/skill.
-    await assertPublishedLessonValid(tx, current.lesson_id);
-    await assertPublishedLessonValid(tx, merged.lesson_id);
-    await assertPublishedSkillValid(tx, current.skill_id);
-    await assertPublishedSkillValid(tx, merged.skill_id);
+    await assertPublishedLessonValid(tx, current.lesson_id, oldLessonBefore);
+    await assertPublishedLessonValid(tx, merged.lesson_id, newLessonBefore);
+    await assertPublishedSkillValid(tx, current.skill_id, oldSkillBefore);
+    await assertPublishedSkillValid(tx, merged.skill_id, newSkillBefore);
     await audit(tx, req, "activity.update", { type: "activity", id: params.activityId }, {
       ...body,
       payload_json: body.payload_json ? "(changed)" : undefined,
@@ -223,9 +229,11 @@ adminActivitiesRouter.delete("/activities/:activityId", validate(activityParams)
       .map(([field, n]) => ({ field, message: `${n} ${field} row(s) reference this activity` }));
     if (details.length)
       throw createAppError("VALIDATION_ERROR", "Activity is in use; unpublish it instead", { status: 409, details });
+    const lessonBefore = await lessonViolations(tx, activity.lesson_id);
+    const skillBefore = await skillViolations(tx, activity.skill_id);
     await tx.activities.delete({ where: { id: activityId } });
-    await assertPublishedLessonValid(tx, activity.lesson_id);
-    await assertPublishedSkillValid(tx, activity.skill_id);
+    await assertPublishedLessonValid(tx, activity.lesson_id, lessonBefore);
+    await assertPublishedSkillValid(tx, activity.skill_id, skillBefore);
     await audit(tx, req, "activity.delete", { type: "activity", id: activityId }, { lesson_id: activity.lesson_id, question_set: activity.question_set });
   });
   res.status(204).end();

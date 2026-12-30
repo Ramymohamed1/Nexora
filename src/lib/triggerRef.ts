@@ -4,9 +4,11 @@
  * `action:<actionId>` for a wrong simulation action. Bare ids are accepted
  * on input and normalised to the prefixed form.
  */
-import { compactKey } from "./activityPayload";
+import { ANSWER_FLAG_KEYS, ANSWER_REFERENCE_KEYS, compactKey } from "./activityPayload";
 
-const FLAG_KEYS = new Set(["correct", "iscorrect", "safe", "issafe"]);
+const FLAG_KEYS = new Set(ANSWER_FLAG_KEYS.map(compactKey));
+const REFERENCE_KEYS = new Set(ANSWER_REFERENCE_KEYS.map(compactKey));
+const TRUE_VALUES = new Set(["true", "correct"]);
 
 /**
  * String(value), or undefined when the value cannot be converted. payload_json is free-form, and
@@ -28,7 +30,7 @@ function addId(ids: Set<string>, value: unknown): void {
 /** True when an item is marked as the right one, however the flag is spelled. */
 function isMarkedCorrect(item: object): boolean {
   return Object.entries(item).some(
-    ([k, v]) => FLAG_KEYS.has(compactKey(k)) && (v === true || v === 1 || asText(v)?.toLowerCase() === "true"),
+    ([k, v]) => FLAG_KEYS.has(compactKey(k)) && (v === true || v === 1 || TRUE_VALUES.has(asText(v)?.toLowerCase() ?? "")),
   );
 }
 
@@ -109,11 +111,22 @@ function correctAnswerIds(payload: unknown): Set<string> {
       if (id !== undefined) addId(ids, id);
     }
   };
+  // hidden_fault / planted_problems name the right items: take strings and ids only, so
+  // descriptive fields beside an id are not mistaken for answers.
+  const collectRefs = (v: unknown) => {
+    if (typeof v === "string" || typeof v === "number") return void ids.add(String(v));
+    if (Array.isArray(v)) return v.forEach(collectRefs);
+    if (v && typeof v === "object") {
+      if ("id" in v) return addId(ids, (v as { id: unknown }).id);
+      Object.values(v).forEach(collectRefs);
+    }
+  };
   const scan = (v: unknown) => {
     if (Array.isArray(v)) return v.forEach(scan);
     if (v && typeof v === "object")
       for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
         if (ANSWER_SECTIONS.has(compactKey(k)) || ANSWER_NAME.test(compactKey(k))) collect(val);
+        if (REFERENCE_KEYS.has(compactKey(k))) collectRefs(val);
         if (compactKey(k) === "requiredlinks") collectLinks(val);
         scan(val);
       }
