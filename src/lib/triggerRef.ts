@@ -4,7 +4,7 @@
  * `action:<actionId>` for a wrong simulation action. Bare ids are accepted
  * on input and normalised to the prefixed form.
  */
-import { ANSWER_FLAG_KEYS, ANSWER_REFERENCE_KEYS, compactKey } from "./activityPayload";
+import { ANSWER_FLAG_KEYS, ANSWER_REFERENCE_KEYS, compactKey, isAnswerKeyName } from "./activityPayload";
 
 // Positive correctness markers only. Negative `wrong` markers are hidden from
 // students, but must never be interpreted as marking an item as correct.
@@ -32,8 +32,26 @@ function addId(ids: Set<string>, value: unknown): void {
 /** True when an item is marked as the right one, however the flag is spelled. */
 function isMarkedCorrect(item: object): boolean {
   return Object.entries(item).some(
-    ([k, v]) => CORRECT_FLAG_KEYS.has(compactKey(k)) && (v === true || v === 1 || TRUE_VALUES.has(asText(v)?.toLowerCase() ?? "")),
+    ([k, v]) => (CORRECT_FLAG_KEYS.has(compactKey(k)) || isAnswerKeyName(k)) && (v === true || v === 1 || TRUE_VALUES.has(asText(v)?.toLowerCase() ?? "")),
   );
+}
+
+/** Decode JSON-encoded payload fragments before searching for answer references and flags. */
+function decodeJsonStrings(value: unknown, depth = 0): unknown {
+  if (depth > 32) return value;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed.startsWith("{") && !trimmed.startsWith("[") && !trimmed.startsWith('"')) return value;
+    try {
+      return decodeJsonStrings(JSON.parse(trimmed), depth + 1);
+    } catch {
+      return value;
+    }
+  }
+  if (Array.isArray(value)) return value.map((v) => decodeJsonStrings(v, depth + 1));
+  if (value && typeof value === "object")
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, decodeJsonStrings(v, depth + 1)]));
+  return value;
 }
 
 /** Ids of every item, at any depth, that is marked correct or safe. */
@@ -91,9 +109,6 @@ const ANSWER_SECTIONS = new Set([
   "answerkey", "solution", "solutions", "expectedanswer", "alsoaccept", "goalchecks",
 ]);
 
-// model_answers, right_option, correct_choice, ... (not "resolution" or "answer_images").
-const ANSWER_NAME = /answers?$|^solutions?$|^(correct|right)(option|choice|answer)/;
-
 function correctAnswerIds(payload: unknown): Set<string> {
   const ids = new Set<string>();
   const collect = (v: unknown) => {
@@ -127,7 +142,8 @@ function correctAnswerIds(payload: unknown): Set<string> {
     if (Array.isArray(v)) return v.forEach(scan);
     if (v && typeof v === "object")
       for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
-        if (ANSWER_SECTIONS.has(compactKey(k)) || ANSWER_NAME.test(compactKey(k))) collect(val);
+        const compact = compactKey(k);
+        if (ANSWER_SECTIONS.has(compact) || (isAnswerKeyName(k) && !CORRECT_FLAG_KEYS.has(compact))) collect(val);
         if (REFERENCE_KEYS.has(compactKey(k))) collectRefs(val);
         if (compactKey(k) === "requiredlinks") collectLinks(val);
         scan(val);
@@ -139,18 +155,19 @@ function correctAnswerIds(payload: unknown): Set<string> {
 
 /** Returns the canonical prefixed ref, or a problem message. */
 export function normaliseTriggerRef(ref: string, payload: unknown): { ref?: string; problem?: string } {
-  const { wrongOptions, correctOptions, wrongActions } = payloadTriggerIds(payload);
-  const correctIds = correctAnswerIds(payload);
+  const decodedPayload = decodeJsonStrings(payload);
+  const { wrongOptions, correctOptions, wrongActions } = payloadTriggerIds(decodedPayload);
+  const correctIds = correctAnswerIds(decodedPayload);
   const m = /^([a-z_]+):(.+)$/.exec(ref);
   const kind = m?.[1];
   const id = m ? m[2] : ref;
   // Seed remediation activities carry a bare `targets` ref: the payload's
   // targets_misconception names the misconception the whole activity targets.
-  const targetsCode = (payload as any)?.targets_misconception;
+  const targetsCode = (decodedPayload as any)?.targets_misconception;
   if (ref === "targets" || kind === "targets") {
     if (typeof targetsCode === "string" && targetsCode && (ref === "targets" || id === targetsCode))
       return { ref: "targets" };
-    if (ref === "targets" && Array.isArray((payload as any)?.targets)) return { ref: "targets" };
+    if (ref === "targets" && Array.isArray((decodedPayload as any)?.targets)) return { ref: "targets" };
     return { problem: `trigger_ref ${ref} does not match this activity's targets_misconception` };
   }
   if (kind === "option" || (!kind && (wrongOptions.has(id) || correctOptions.has(id)))) {
@@ -160,7 +177,7 @@ export function normaliseTriggerRef(ref: string, payload: unknown): { ref?: stri
   }
   if (kind === "action" || (!kind && wrongActions.has(id))) {
     // A correct option/step listed as a wrong action is still the answer.
-    if (correctOptions.has(id) || correctIds.has(id) || markedIds(payload).has(id)) return { problem: `trigger_ref ${ref} is the correct answer` };
+    if (correctOptions.has(id) || correctIds.has(id) || markedIds(decodedPayload).has(id)) return { problem: `trigger_ref ${ref} is the correct answer` };
     if (wrongActions.has(id)) return { ref: `action:${id}` };
     return { problem: `trigger_ref ${ref} is not a wrong action of this activity` };
   }
@@ -202,7 +219,7 @@ export function normaliseTriggerRef(ref: string, payload: unknown): { ref?: stri
         }
       }
     };
-    scan(payload);
+    scan(decodedPayload);
     // e.g. palette:s_save where s_save is a required step in
     // config.required_order: the item carries no correct:true flag.
     if (correctInSection || correctIds.has(id) || correctOptions.has(id))

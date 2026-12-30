@@ -67,13 +67,26 @@ const HIDDEN_COMPACT = new Set([
   "wrong_actions", "is_safe", "key", "gradingrubric", "rubriccriteria",
 ].map(compactKey));
 const TOP_LEVEL_COMPACT = new Set([...TOP_LEVEL_HIDDEN].map(compactKey));
-// Match the same compact answer-name families rejected by triggerRef.ts. This
-// catches unseparated keys such as correctanswers and modelanswers as well.
-const ANSWER_NAME = /answers?$|^solutions?$|^(correct|right)(option|choice|answer)/;
+// Match compact and tokenized answer names across student serialization and trigger validation.
+// Keep image/amount metadata out of trigger-id collection; those fields are hidden separately.
+const ANSWER_NAME = /answers?$|^solutions?$|^(correct|right)(option|choice|answer|fix|id|name)|^answerids?$/;
+const NON_REFERENCE_ANSWER_NAMES = new Set(["answerimage", "answerimages", "answertotalegp", "correctness"]);
+
+export function isAnswerKeyName(k: string): boolean {
+  const compact = compactKey(k);
+  if (NON_REFERENCE_ANSWER_NAMES.has(compact)) return false;
+  if (ANSWER_NAME.test(compact)) return true;
+  const tokens = k
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .toLowerCase()
+    .split(/[^a-z]+/)
+    .filter(Boolean);
+  return tokens.some((t) => ["answer", "answers", "correct", "right", "solution", "solutions"].includes(t));
+}
 
 function isHiddenKey(k: string): boolean {
   const compact = compactKey(k);
-  if (HIDDEN_COMPACT.has(compact) || ANSWER_NAME.test(compact)) return true;
+  if (HIDDEN_COMPACT.has(compact) || isAnswerKeyName(k)) return true;
   const tokens = k
     .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
     .toLowerCase()
@@ -90,7 +103,7 @@ function strip(value: unknown, parentKey = "", seed = "", depth = 0): unknown {
     const trimmed = value.trim();
     if (trimmed.startsWith("{") || trimmed.startsWith("[") || trimmed.startsWith('"')) {
       try {
-        const parsed: unknown = JSON.parse(value);
+        const parsed: unknown = JSON.parse(trimmed);
         if (parsed && typeof parsed === "object") {
           const cleaned = strip(parsed, parentKey, seed, depth + 1);
           return JSON.stringify(reorder(cleaned, seed, parentKey));

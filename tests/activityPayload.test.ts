@@ -105,6 +105,39 @@ test("compact answer aliases and JSON-encoded content are hidden", () => {
   assert.deepEqual(JSON.parse(JSON.parse(doubleEncoded.details_json)), {});
 });
 
+
+test("compact correct-id names and answer-name flags never reach students", () => {
+  const out = publicPayload({
+    stem_en: "?",
+    correctids: ["h1"],
+    correct_ids: ["h1"],
+    "CORRECT-IDS": ["h1"],
+    answerIds: ["h1"],
+    hypotheses: [{ id: "h1", answer: true, correctName: true, correct_fix: true }, { id: "h2" }],
+    details_json: JSON.stringify({ correctids: ["h1"], correctFix: "h1", answer_ids: ["h1"] }),
+    resolution: "1920 × 1080",
+  }) as any;
+
+  assert.equal(out.correctids, undefined);
+  assert.equal(out.correct_ids, undefined);
+  assert.equal(out["CORRECT-IDS"], undefined);
+  assert.equal(out.answerIds, undefined);
+  assert.deepEqual(out.hypotheses, [{ id: "h1" }, { id: "h2" }]);
+  assert.deepEqual(JSON.parse(out.details_json), {});
+  assert.equal(out.resolution, "1920 × 1080");
+});
+
+test("BOM- and NBSP-prefixed JSON strings are stripped without altering ordinary text", () => {
+  for (const prefix of ["\uFEFF", "\u00A0"]) {
+    const out = publicPayload({
+      details_json: `${prefix}${JSON.stringify({ correct_fix: "f1", label: "visible" })}`,
+    }) as any;
+    assert.deepEqual(JSON.parse(out.details_json), { label: "visible" }, `prefix ${prefix.charCodeAt(0).toString(16)}`);
+  }
+
+  const ordinary = "\u00A0ordinary text";
+  assert.equal((publicPayload({ details_json: ordinary }) as any).details_json, ordinary);
+});
 test("answer-order lists are reordered regardless of key casing", () => {
   const list = ["s1", "s2", "s3", "s4", "s5", "s6"].map((id) => ({ id }));
   const lower = publicPayload({ id: "CASE", config: { palette: list } }) as any;

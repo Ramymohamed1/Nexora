@@ -103,6 +103,69 @@ test("correct answer cannot be smuggled under another prefix or bare key", () =>
   assert.equal(normaliseTriggerRef("hypotheses:h2", sim).ref, "hypotheses:h2");
 });
 
+
+test("answer-name true flags and hidden correct references cannot be trigger refs", () => {
+  for (const key of ["answer", "correct_answer", "correctName", "correctname", "Correct-Name", "correct_name", "correctFix", "correct_fix"]) {
+    const sim = { hypotheses: [{ id: "h1", [key]: true }, { id: "h2" }] };
+    assert.match(normaliseTriggerRef("hypotheses:h1", sim).problem ?? "accepted", /is the correct answer/, key);
+    assert.equal(normaliseTriggerRef("hypotheses:h2", sim).ref, "hypotheses:h2", key);
+  }
+
+  for (const key of ["correctids", "correct_ids", "Correct-Ids", "CORRECT_IDS", "answerids", "answer_ids"]) {
+    const sim = { fixes: [{ id: "f1" }, { id: "f2" }], [key]: ["f1"] };
+    assert.match(normaliseTriggerRef("fixes:f1", sim).problem ?? "accepted", /is the correct answer/, key);
+    assert.equal(normaliseTriggerRef("fixes:f2", sim).ref, "fixes:f2", key);
+  }
+
+  const correctFix = { fixes: [{ id: "f1" }, { id: "f2" }], correct_fix: "f1" };
+  assert.match(normaliseTriggerRef("fixes:f1", correctFix).problem ?? "accepted", /is the correct answer/);
+  assert.equal(normaliseTriggerRef("fixes:f2", correctFix).ref, "fixes:f2");
+
+  // Metadata that is hidden for other reasons is not an answer-id list.
+  const legitimate = {
+    fixes: [{ id: "f1" }, { id: "f2" }],
+    answer_images: ["image-1"],
+    resolution: "1920 × 1080",
+  };
+  assert.equal(normaliseTriggerRef("fixes:f2", legitimate).ref, "fixes:f2");
+});
+
+test("JSON-stringified, double-encoded, BOM, and NBSP answer keys are checked for triggers", () => {
+  const encoded = {
+    wrong_actions: [{ id: "w1" }],
+    details_json: JSON.stringify({ config: { correct_fix: "w1" } }),
+  };
+  assert.match(normaliseTriggerRef("action:w1", encoded).problem ?? "accepted", /is the correct answer/);
+
+  const encodedFlag = {
+    wrong_actions: [{ id: "w1" }],
+    details_json: JSON.stringify({ config: { actions: [{ id: "w1", isRight: true }] } }),
+  };
+  assert.match(normaliseTriggerRef("action:w1", encodedFlag).problem ?? "accepted", /is the correct answer/);
+
+  const doubleEncoded = {
+    wrong_actions: [{ id: "w1" }],
+    details_json: JSON.stringify(JSON.stringify({ correctids: ["w1"] })),
+  };
+  assert.match(normaliseTriggerRef("action:w1", doubleEncoded).problem ?? "accepted", /is the correct answer/);
+
+  for (const prefix of ["\uFEFF", "\u00A0"]) {
+    const prefixed = {
+      wrong_actions: [{ id: "w1" }],
+      details_json: `${prefix}${JSON.stringify({ correct_fix: "w1" })}`,
+    };
+    assert.match(normaliseTriggerRef("action:w1", prefixed).problem ?? "accepted", /is the correct answer/, `prefix ${prefix.charCodeAt(0).toString(16)}`);
+  }
+});
+
+test("negative markers and ordinary answer-adjacent display keys remain legitimate", () => {
+  const sim = {
+    hypotheses: [{ id: "h1", wrong: true, is_wrong: true }, { id: "h2" }],
+    resolution: "1920 × 1080",
+  };
+  assert.equal(normaliseTriggerRef("hypotheses:h1", sim).ref, "hypotheses:h1");
+  assert.equal(normaliseTriggerRef("hypotheses:h2", sim).ref, "hypotheses:h2");
+});
 test("a required step is not a misconception trigger (answer in required_order)", () => {
   const sim = {
     config: {
