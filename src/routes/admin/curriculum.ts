@@ -10,7 +10,7 @@ import { findCycle, findCycleThrough, layers } from "../../lib/prerequisiteGraph
 import { curriculumTransaction, lockCurriculumRow } from "../../lib/curriculumTransaction";
 import { assertPublishedLessonValid, assertPublishedSkillValid, assertSkillsOfLessonValid, lessonPublishProblems, lessonSkillIds, lessonViolations, skillProblems, skillViolations, snapshotSkills, type CurriculumDb } from "../../lib/curriculumInvariants";
 import { idParam } from "../../lib/schema";
-import { lessonDetailSelect, lessonSelect, num, prereqSelect, skillSelect, toLesson, withPrerequisites } from "../../lib/serialize";
+import { lessonDetailSelect, lessonSelect, num, prereqSelect, skillSelect, toLesson, withPrerequisites, type PrerequisiteRef } from "../../lib/serialize";
 import { getValid, validate } from "../../middlewares/validate";
 import { bodyId, idParams, int32, nullableText, patchOf, text } from "./util";
 
@@ -218,7 +218,7 @@ const adminSkillSelect = {
 
 type AdminSkillRow = {
   bkt_p_init: unknown; bkt_p_learn: unknown; bkt_p_guess: unknown; bkt_p_slip: unknown;
-  skill_prerequisite_skill_prerequisite_skill_idToskills: unknown[];
+  skill_prerequisite_skill_prerequisite_skill_idToskills: PrerequisiteRef[];
 };
 const toAdminSkill = <T extends AdminSkillRow>(row: T) => {
   const s = withPrerequisites(row);

@@ -172,6 +172,53 @@ test("unpublishing a lesson cannot strand a skill taught only by its activities"
   assert.equal((await req("PATCH", `/admin/lessons/${lessonId}`, adminToken, { is_published: false })).status, 409);
 });
 
+test("student lesson skill filter includes published activity skills but excludes unpublished activities", { skip: !enabled }, async () => {
+  const activitySkill = await req("POST", "/admin/skills", adminToken, {
+    competency_id: ids.comp, code: `AS${suffix}`, title_ar: "x", title_en: "Activity skill",
+  });
+  const unpublishedActivitySkill = await req("POST", "/admin/skills", adminToken, {
+    competency_id: ids.comp, code: `US${suffix}`, title_ar: "x", title_en: "Unpublished activity skill",
+  });
+  const mappedSkill = await req("POST", "/admin/skills", adminToken, {
+    competency_id: ids.comp, code: `MS${suffix}`, title_ar: "x", title_en: "Mapped skill",
+  });
+  const activitySkillId = activitySkill.json.data.id;
+  const unpublishedActivitySkillId = unpublishedActivitySkill.json.data.id;
+  const mappedSkillId = mappedSkill.json.data.id;
+
+  const lesson = await req("POST", "/admin/lessons", adminToken, {
+    domain_id: ids.domain, unit: "U3", code: `F${suffix}`, title_ar: "درس", title_en: "Skill filter lesson",
+    content_en: "Content", skills: [{ skill_id: mappedSkillId, role_in_lesson: "primary", weight: 1 }],
+  });
+  assert.equal(lesson.status, 201);
+  const lessonId = lesson.json.data.id;
+
+  for (const [skill_id, type, question_set, is_published, payload_json] of [
+    [activitySkillId, "single_choice", "quiz", true, quizPayload],
+    [activitySkillId, "practical_task", "activity", true, { instructions_en: "Do it", success_criteria_en: "Done" }],
+    [unpublishedActivitySkillId, "single_choice", "practice", false, quizPayload],
+  ] as const) {
+    const activity = await req("POST", "/admin/activities", adminToken, {
+      lesson_id: lessonId, skill_id, type, question_set, is_published, payload_json,
+    });
+    assert.equal(activity.status, 201);
+  }
+
+  assert.equal((await req("POST", `/admin/lessons/${lessonId}/publish`, adminToken)).status, 200);
+
+  // Activity skill has no lesson_skill row; its published activities make the lesson match.
+  const byPublishedActivitySkill = await req("GET", `/curriculum/lessons?skillId=${activitySkillId}`, studentToken);
+  assert.ok(byPublishedActivitySkill.json.data.some((row: any) => row.id === lessonId));
+
+  // An unpublished activity must not make a published lesson discoverable by its skill.
+  const byUnpublishedActivitySkill = await req("GET", `/curriculum/lessons?skillId=${unpublishedActivitySkillId}`, studentToken);
+  assert.ok(!byUnpublishedActivitySkill.json.data.some((row: any) => row.id === lessonId));
+
+  // The explicit lesson_skill path remains supported.
+  const byMappedSkill = await req("GET", `/curriculum/lessons?skillId=${mappedSkillId}`, studentToken);
+  assert.ok(byMappedSkill.json.data.some((row: any) => row.id === lessonId));
+});
+
 test("delete racing a learner-data insert never destroys the inserted row", { skip: !enabled }, async () => {
   const skill = await req("POST", "/admin/skills", adminToken, { competency_id: ids.comp, code: `R${suffix}`, title_ar: "x", title_en: "Race" });
   const skillId = skill.json.data.id;

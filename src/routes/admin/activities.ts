@@ -157,6 +157,7 @@ const updateActivity = { ...activityParams, body: patchOf(activityFields) };
 adminActivitiesRouter.patch("/activities/:activityId", validate(updateActivity), async (req, res) => {
   const { params, body } = getValid(req, updateActivity);
   await curriculumTransaction(async (tx) => {
+    await lockCurriculumRow(tx, "activities", params.activityId);
     const current = await tx.activities.findUnique({
       where: { id: params.activityId },
       select: { lesson_id: true, skill_id: true, type: true, question_set: true, simulation_template: true, payload_json: true, is_published: true },
@@ -172,7 +173,6 @@ adminActivitiesRouter.patch("/activities/:activityId", validate(updateActivity),
       : v && typeof v === "object" ? `{${Object.keys(v as object).sort().map((k) => `${JSON.stringify(k)}:${canonical((v as any)[k])}`).join(",")}}`
       : JSON.stringify(v) ?? "null";
     if (semantic.some((k) => body[k] !== undefined && canonical(body[k]) !== canonical(current[k]))) {
-      await lockCurriculumRow(tx, "activities", params.activityId);
       const attempts = await tx.attempts.count({ where: { activity_id: params.activityId } });
       if (attempts)
         throw createAppError("VALIDATION_ERROR", "Activity has attempts; its answer, set, skill and lesson cannot change", { status: 409 });

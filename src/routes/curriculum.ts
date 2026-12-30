@@ -7,13 +7,20 @@ import { paginationQuery, toPageMeta, toSkipTake } from "../lib/pagination";
 import { prisma } from "../lib/prisma";
 import { sendResponse } from "../lib/response";
 import { idParam } from "../lib/schema";
-import { lessonDetailSelect, lessonSelect, prereqSelect, skillSelect, toLesson, withPrerequisites } from "../lib/serialize";
+import { lessonDetailSelect, lessonSelect, prereqSelect, skillSelect, toLesson, withPrerequisites, type SerializedLessonSkill } from "../lib/serialize";
 import { requireAuth } from "../middlewares/auth";
 import { getValid, validate } from "../middlewares/validate";
 import { cleanText } from "./admin/util";
 
 export const curriculumRouter = Router();
 const anyRole = requireAuth("student", "parent", "admin");
+
+async function publishedSkillIds(candidateIds: Iterable<number>): Promise<Set<number>> {
+  const ids = [...new Set(candidateIds)];
+  if (ids.length === 0) return new Set();
+  const rows = await prisma.skills.findMany({ where: { id: { in: ids }, is_published: true }, select: { id: true } });
+  return new Set(rows.map((x) => x.id));
+}
 
 // GET /curriculum/domains
 curriculumRouter.get("/domains", anyRole, async (_req, res) => {
@@ -53,8 +60,12 @@ curriculumRouter.get("/skills", anyRole, validate(skillsQuery), async (req, res)
       where, select: { ...skillSelect, ...prereqSelect }, orderBy: [{ competency_id: "asc" }, { id: "asc" }], ...toSkipTake(q),
     }),
   ]);
-  const publishedIds = new Set((await prisma.skills.findMany({ where: { is_published: true }, select: { id: true } })).map((x) => x.id));
-  sendResponse(res, { data: rows.map((r) => { const w = withPrerequisites(r) as any; return { ...w, prerequisites: w.prerequisites.filter((x: any) => publishedIds.has(x.prerequisite_skill_id)) }; }), meta: toPageMeta(q, total) });
+  const serialized = rows.map(withPrerequisites);
+  const publishedIds = await publishedSkillIds(serialized.flatMap((w) => w.prerequisites.map((x) => x.prerequisite_skill_id)));
+  sendResponse(res, {
+    data: serialized.map((w) => ({ ...w, prerequisites: w.prerequisites.filter((x) => publishedIds.has(x.prerequisite_skill_id)) })),
+    meta: toPageMeta(q, total),
+  });
 });
 
 // GET /curriculum/skills/:skillId
@@ -63,10 +74,9 @@ curriculumRouter.get("/skills/:skillId", anyRole, validate(skillParams), async (
   const { skillId } = getValid(req, skillParams).params;
   const row = await prisma.skills.findFirst({ where: { id: skillId, is_published: true }, select: { ...skillSelect, ...prereqSelect } });
   if (!row) throw createAppError("NOT_FOUND", "Skill not found");
-  const w = withPrerequisites(row) as any;
-  const published = await prisma.skills.findMany({ where: { id: { in: w.prerequisites.map((x: any) => x.prerequisite_skill_id) }, is_published: true }, select: { id: true } });
-  const ok = new Set(published.map((x) => x.id));
-  sendResponse(res, { data: { ...w, prerequisites: w.prerequisites.filter((x: any) => ok.has(x.prerequisite_skill_id)) } });
+  const w = withPrerequisites(row);
+  const ok = await publishedSkillIds(w.prerequisites.map((x) => x.prerequisite_skill_id));
+  sendResponse(res, { data: { ...w, prerequisites: w.prerequisites.filter((x) => ok.has(x.prerequisite_skill_id)) } });
 });
 
 // GET /curriculum/lessons?domainId&unit&skillId&page&limit
@@ -80,15 +90,25 @@ curriculumRouter.get("/lessons", anyRole, validate(lessonsQuery), async (req, re
     is_published: true,
     ...(q.domainId ? { domain_id: q.domainId } : {}),
     ...(q.unit ? { unit: q.unit } : {}),
-    ...(q.skillId ? { lesson_skill: { some: { skill_id: q.skillId } } } : {}),
+    ...(q.skillId ? {
+      OR: [
+        { lesson_skill: { some: { skill_id: q.skillId } } },
+        { activities: { some: { skill_id: q.skillId, is_published: true } } },
+      ],
+    } : {}),
   };
   const [total, rows, unlocked] = await Promise.all([
     prisma.lesson.count({ where }),
     prisma.lesson.findMany({ where, select: lessonSelect, orderBy: [{ domain_id: "asc" }, { order_index: "asc" }, { id: "asc" }], ...toSkipTake(q) }),
     premiumUnlocked(req.user!),
   ]);
-  const publishedSkillIds = new Set((await prisma.skills.findMany({ where: { is_published: true }, select: { id: true } })).map((x) => x.id));
-  const data = rows.map((l) => { const t = toLesson(l) as any; return { ...t, skills: t.skills.filter((x: any) => publishedSkillIds.has(x.skill_id)), is_locked: l.is_premium && !unlocked }; });
+  const serialized = rows.map((l) => ({ row: l, lesson: toLesson(l) }));
+  const publishedIds = await publishedSkillIds(serialized.flatMap(({ lesson }) => lesson.skills.map((x) => x.skill_id)));
+  const data = serialized.map(({ row, lesson }) => ({
+    ...lesson,
+    skills: lesson.skills.filter((x: SerializedLessonSkill) => publishedIds.has(x.skill_id)),
+    is_locked: row.is_premium && !unlocked,
+  }));
   sendResponse(res, { data, meta: toPageMeta(q, total) });
 });
 
@@ -99,7 +119,7 @@ curriculumRouter.get("/lessons/:lessonId", anyRole, validate(lessonParams), asyn
   const row = await prisma.lesson.findFirst({ where: { id: lessonId, is_published: true }, select: lessonDetailSelect });
   if (!row) throw createAppError("NOT_FOUND", "Lesson not found");
   if (row.is_premium && !(await premiumUnlocked(req.user!))) throw createAppError("PREMIUM_REQUIRED");
-  const publishedSkillIds = new Set((await prisma.skills.findMany({ where: { is_published: true }, select: { id: true } })).map((x) => x.id));
-  const t = toLesson(row) as any;
-  sendResponse(res, { data: { ...t, skills: t.skills.filter((x: any) => publishedSkillIds.has(x.skill_id)), is_locked: false } });
+  const t = toLesson(row);
+  const publishedIds = await publishedSkillIds(t.skills.map((x) => x.skill_id));
+  sendResponse(res, { data: { ...t, skills: t.skills.filter((x) => publishedIds.has(x.skill_id)), is_locked: false } });
 });
