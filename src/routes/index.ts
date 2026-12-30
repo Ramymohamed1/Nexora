@@ -7,6 +7,7 @@ import { paymentsRouter } from "./payments";
 import { privacyRouter } from "./privacy";
 import { subscriptionsRouter } from "./subscriptions";
 import { authRouter } from "./auth";
+import { parentLinkingRouter } from "./parentLinking";
 
 export const apiRouter = Router();
 
@@ -21,3 +22,4 @@ apiRouter.use("/subscriptions", subscriptionsRouter);
 apiRouter.use("/payments", paymentsRouter);
 apiRouter.use("/privacy", privacyRouter);
 apiRouter.use("/auth", authRouter);
+apiRouter.use(parentLinkingRouter);
