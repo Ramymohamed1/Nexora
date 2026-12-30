@@ -32,6 +32,7 @@ function payloadProblem(v: unknown): string | null {
     if (Array.isArray(cur)) for (const x of cur) stack.push({ v: x, depth: depth + 1 });
     else if (cur && typeof cur === "object")
       for (const [k, val] of Object.entries(cur as Record<string, unknown>)) {
+        if (/[^\x00-\x7F]/.test(k)) return "payload keys must be ASCII";
         if (!cleanText(k)) return "must not contain NUL characters or lone surrogates";
         stack.push({ v: val, depth: depth + 1 });
       }

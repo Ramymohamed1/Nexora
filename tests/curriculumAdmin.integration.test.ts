@@ -821,3 +821,32 @@ test("students get ordering steps reordered; the admin keeps the authored order"
   assert.deepEqual(order(await req("GET", `/admin/activities/${activity.id}`, adminToken)), steps);
   await prisma.activities.delete({ where: { id: activity.id } });
   await prisma.lesson.delete({ where: { id: lesson.id } }); });  test("domain delete race gives one 204 and one 404; student published filter is refused", { skip: !enabled }, async () => {   const domain = await req("POST", "/admin/domains", adminToken, { code: "X" + suffix, title_ar: "Domain", title_en: "Race domain" });   assert.equal(domain.status, 201);   const path = "/admin/domains/" + domain.json.data.id;   const results = await Promise.all([req("DELETE", path, adminToken), req("DELETE", path, adminToken)]);   assert.deepEqual(results.map((r) => r.status).sort(), [204, 404]);   assert.equal((await req("GET", "/activities?published=false", studentToken)).status, 400);   assert.equal((await req("GET", "/activities?published=true", studentToken)).status, 400); });
+
+test("non-ASCII payload keys are rejected; draft skills are not exposed to students", { skip: !enabled }, async () => {
+    const s = await scaffold("CUR01");
+    const skill = await s.newSkill("a");
+    const lesson = await s.newLesson("L", [skill]);
+    const post = (payload_json: unknown) => req("POST", "/admin/activities", adminToken, {
+        lesson_id: lesson, skill_id: skill, type: "single_choice", question_set: "practice",
+        is_published: false, payload_json,
+    });
+    assert.equal((await post({ ...quizPayload, ["\u0441orrect"]: "a" })).status, 400);
+    assert.equal((await post({ ...quizPayload, ["\u03bfptions"]: quizPayload.options })).status, 400);
+    assert.equal((await post({ ...quizPayload, options: quizPayload.options.map((o: any) => ({ ...o, ["\u0441orrect"]: true })) })).status, 400);
+    const ok = await post(quizPayload);
+    assert.equal(ok.status, 201, "Arabic values must still be accepted");
+    assert.equal((await req("PATCH", `/admin/activities/${ok.json.data.id}`, adminToken, {
+        payload_json: { ...quizPayload, ["\u0441orrect"]: "a" },
+    })).status, 400);
+    for (const path of [`/curriculum/skills?competencyId=${s.comp}`, `/curriculum/skills?domainId=${s.domain}`, `/curriculum/skills?lessonId=${lesson}`]) {
+        const listed = await req("GET", path, studentToken);
+        assert.equal(listed.status, 200, path);
+        assert.ok(!listed.json.data.some((row: any) => row.id === skill), `draft skill leaked via ${path}`);
+    }
+    assert.equal((await req("GET", `/curriculum/skills/${skill}`, studentToken)).status, 404);
+    await completeLesson(lesson, skill);
+    assert.equal((await req("POST", `/admin/lessons/${lesson}/publish`, adminToken)).status, 200);
+    assert.equal((await req("PATCH", `/admin/skills/${skill}`, adminToken, { is_published: true })).status, 200);
+    const listed = await req("GET", `/curriculum/skills?competencyId=${s.comp}`, studentToken);
+    assert.ok(listed.json.data.some((row: any) => row.id === skill), "skill should be visible after publication");
+});
