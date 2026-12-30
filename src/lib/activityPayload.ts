@@ -59,12 +59,16 @@ export const compactKey = (k: string): string => k.toLowerCase().replace(/[^a-z0
 const HIDDEN_COMPACT = new Set([
   ...HIDDEN_ANYWHERE,
   "success_criteria", "success_criteria_ar", "success_criteria_en",
-  "wrong_actions", "is_safe",
+  "wrong_actions", "is_safe", "key", "gradingrubric", "rubriccriteria",
 ].map(compactKey));
 const TOP_LEVEL_COMPACT = new Set([...TOP_LEVEL_HIDDEN].map(compactKey));
+// Match the same compact answer-name families rejected by triggerRef.ts. This
+// catches unseparated keys such as correctanswers and modelanswers as well.
+const ANSWER_NAME = /answers?$|^solutions?$|^(correct|right)(option|choice|answer)/;
 
 function isHiddenKey(k: string): boolean {
-  if (HIDDEN_COMPACT.has(compactKey(k))) return true;
+  const compact = compactKey(k);
+  if (HIDDEN_COMPACT.has(compact) || ANSWER_NAME.test(compact)) return true;
   const tokens = k
     .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
     .toLowerCase()
@@ -75,16 +79,39 @@ function isHiddenKey(k: string): boolean {
 
 }
 
-function strip(value: unknown, parentKey = ""): unknown {
-  if (Array.isArray(value)) return value.map((v) => strip(v, parentKey));
+function strip(value: unknown, parentKey = "", seed = "", depth = 0): unknown {
+  if (depth > 32) return null;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed.startsWith("{") || trimmed.startsWith("[") || trimmed.startsWith('"')) {
+      try {
+        const parsed: unknown = JSON.parse(value);
+        if (parsed && typeof parsed === "object") {
+          const cleaned = strip(parsed, parentKey, seed, depth + 1);
+          return JSON.stringify(reorder(cleaned, seed, parentKey));
+        }
+        // Decode JSON strings recursively too, so double-encoded JSON cannot
+        // hide an answer-bearing object behind an extra quoting layer.
+        if (typeof parsed === "string" && parsed !== value) {
+          return JSON.stringify(strip(parsed, parentKey, seed, depth + 1));
+        }
+      } catch {
+        // Ordinary text that merely starts with a brace/bracket/quote is not structured JSON.
+      }
+    }
+    return value;
+  }
+  if (Array.isArray(value)) return value.map((v) => strip(v, parentKey, seed, depth + 1));
   if (value && typeof value === "object") {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) {
-      if (isHiddenKey(k)) continue;
+      // Stringified JSON bypasses payloadProblem's object-key ASCII check;
+      // reject those keys here as well as answer-bearing names.
+      if (/[^\x00-\x7F]/.test(k) || isHiddenKey(k)) continue;
       // tradeoff statements: "kind" (advantage / disadvantage) is the answer
       if (compactKey(k) === "kind" && compactKey(parentKey) === "statements") continue;
       if (compactKey(k) === "ok" && compactKey(parentKey) === "readings") continue;
-      out[k] = strip(v, k);
+      out[k] = strip(v, k, seed, depth + 1);
     }
     return out;
   }
@@ -99,15 +126,16 @@ function strip(value: unknown, parentKey = ""): unknown {
 const REORDERED_LISTS = new Set([
   "palette", "items", "options", "hypotheses", "fixes", "verify", "checks", "choices",
   "symptom_options", "justifications", "statements", "labels",
-]);
+].map(compactKey));
 
 function reorder(value: unknown, seed: string, listName = ""): unknown {
   if (Array.isArray(value)) {
     const items = value.map((v) => reorder(v, seed));
-    if (!REORDERED_LISTS.has(listName)) return items;
+    const canonicalListName = compactKey(listName);
+    if (!REORDERED_LISTS.has(canonicalListName)) return items;
     const rank = (v: unknown) => {
       const id = (v as { id?: unknown } | null)?.id;
-      return createHash("sha256").update(`${seed}\n${listName}\n${JSON.stringify(id ?? v)}`).digest("hex");
+      return createHash("sha256").update(`${seed}\n${canonicalListName}\n${JSON.stringify(id ?? v)}`).digest("hex");
     };
     return items
       .map((v) => ({ v, key: rank(v) }))
@@ -125,10 +153,10 @@ export function publicPayload(payload: unknown): Record<string, unknown> | null 
   for (const [k, v] of Object.entries(payload)) {
     if (!TOP_LEVEL_COMPACT.has(compactKey(k))) top[k] = v;
   }
-  const out = strip(top) as Record<string, unknown>;
-  if (out.config !== undefined) {
-    const seed = JSON.stringify(out.id ?? out.stem_en ?? out.instructions_en ?? out.task_en ?? "");
-    out.config = reorder(out.config, seed);
+  const seed = JSON.stringify(top.id ?? top.stem_en ?? top.instructions_en ?? top.task_en ?? "");
+  const out = strip(top, "", seed) as Record<string, unknown>;
+  for (const configKey of Object.keys(out).filter((k) => compactKey(k) === "config")) {
+    out[configKey] = reorder(out[configKey], seed);
   }
   return out;
 }

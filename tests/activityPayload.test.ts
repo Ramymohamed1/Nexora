@@ -74,3 +74,47 @@ test("a future rubric answer key never reaches students, under any spelling", ()
   assert.deepEqual(out.checks, [{ label: "x" }]);
   assert.deepEqual(out.config, { items: [{ id: "a" }] });
 });
+
+
+test("compact answer aliases and JSON-encoded content are hidden", () => {
+  const out = publicPayload({
+    stem_en: "?",
+    key: "b",
+    correctanswers: ["b"],
+    correctoption: "b",
+    correctoptions: ["b"],
+    rightanswer: "b",
+    rightoption: "b",
+    modelanswer: "b",
+    modelanswers: ["b"],
+    gradingrubric: "b",
+    rubriccriteria: ["b"],
+    nested: [{ correctanswers: ["b"], modelanswer: "b" }],
+    details_json: JSON.stringify({ correctanswers: ["b"], key: "b", nested: { rightanswer: "b" } }),
+  }) as any;
+  for (const key of [
+    "key", "correctanswers", "correctoption", "correctoptions", "rightanswer", "rightoption",
+    "modelanswer", "modelanswers", "gradingrubric", "rubriccriteria",
+  ]) assert.equal(out[key], undefined, key);
+  assert.deepEqual(out.nested, [{}]);
+  assert.deepEqual(JSON.parse(out.details_json), { nested: {} });
+
+  const doubleEncoded = publicPayload({
+    details_json: JSON.stringify(JSON.stringify({ correctanswers: ["b"], ["сorrect"]: "b" })),
+  }) as any;
+  assert.deepEqual(JSON.parse(JSON.parse(doubleEncoded.details_json)), {});
+});
+
+test("answer-order lists are reordered regardless of key casing", () => {
+  const list = ["s1", "s2", "s3", "s4", "s5", "s6"].map((id) => ({ id }));
+  const lower = publicPayload({ id: "CASE", config: { palette: list } }) as any;
+  const mixed = publicPayload({ id: "CASE", config: { Palette: list } }) as any;
+  assert.deepEqual(mixed.config.Palette, lower.config.palette);
+  assert.notDeepEqual(mixed.config.Palette.map((x: { id: string }) => x.id), list.map((x) => x.id));
+
+  const upperRoot = publicPayload({ id: "CASE", Config: { Palette: list } }) as any;
+  assert.deepEqual(upperRoot.Config.Palette, lower.config.palette);
+  const duplicateRoots = publicPayload({ id: "CASE", config: { palette: list }, Config: { Palette: list } }) as any;
+  assert.deepEqual(duplicateRoots.config.palette, lower.config.palette);
+  assert.deepEqual(duplicateRoots.Config.Palette, lower.config.palette);
+});
