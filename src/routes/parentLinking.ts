@@ -1,15 +1,16 @@
 import { Router } from "express";
 import type { Request } from "express";
 import { z } from "zod";
+import { audit } from "../lib/audit";
 import { createAppError } from "../lib/errors";
 import { generateLinkCode, hashLinkCode } from "../lib/link-code";
 import { sendLinkCode } from "../lib/link-code-sender";
 import { prisma } from "../lib/prisma";
 import { sendResponse } from "../lib/response";
+import { idParam } from "../lib/schema";
+import { requireAuth } from "../middlewares/auth";
 import { requireAuthAllowPending } from "../middlewares/authPending";
 import { getValid, validate } from "../middlewares/validate";
-import { requireAuth } from "../middlewares/auth";
-import { idParam } from "../lib/schema";
 
 export const parentLinkingRouter = Router();
 
@@ -17,6 +18,7 @@ const HOUR = 60 * 60 * 1000;
 const CODE_TTL_MS = 48 * HOUR;
 // حد مؤقت: 5 أكواد لكل طالب في الساعة (لحد ما نعمل rate limiting حقيقي في AUTH-B)
 const RESEND_LIMIT = 5;
+const MAX_ATTEMPTS = 5;
 
 const linkSelect = {
   id: true, parent_id: true, student_id: true, link_code_id: true, status: true,
@@ -116,7 +118,6 @@ parentLinkingRouter.post("/student/link-codes/resend", requireAuthAllowPending, 
   await sendLinkCode(target, code); // الكود مش بيرجع للطالب
   sendResponse(res, { status: 201, data: row });
 });
-const MAX_ATTEMPTS = 5;
 
 const approveSchemas = {
   body: z.strictObject({ code: z.string().trim().min(1).max(32) }),
@@ -174,7 +175,7 @@ parentLinkingRouter.post("/parent/link-codes/approve", requireAuth("parent"), va
         where: { id: found.id },
         data: { approved_at: now, parent_id: parent.id },
       });
-      return tx.parent_student_link.create({
+      const created = await tx.parent_student_link.create({
         data: {
           parent_id: parent.id,
           student_id: found.student_id,
@@ -184,6 +185,11 @@ parentLinkingRouter.post("/parent/link-codes/approve", requireAuth("parent"), va
         },
         select: linkSelect,
       });
+      await audit(tx, req, "parent_link.approve", { type: "parent_student_link", id: created.id }, {
+        student_id: created.student_id,
+        parent_id: created.parent_id,
+      });
+      return created;
     });
     sendResponse(res, { data: link });
   } catch (e) {
@@ -193,6 +199,7 @@ parentLinkingRouter.post("/parent/link-codes/approve", requireAuth("parent"), va
     throw e;
   }
 });
+
 const confirmSchemas = {
   body: z.strictObject({ code: z.string().trim().min(1).max(32), confirm: z.boolean() }),
 };
@@ -238,14 +245,20 @@ parentLinkingRouter.post("/student/link-codes/confirm", requireAuthAllowPending,
   // confirm=true بيفعّل الربط (والـ trigger في الداتابيز بيفعّل حساب الطالب)، و false بيرفضه
   const updated = await prisma.$transaction(async (tx) => {
     await tx.parent_link_code.update({ where: { id: found.id }, data: { used_at: now } });
-    return tx.parent_student_link.update({
+    const result = await tx.parent_student_link.update({
       where: { id: link.id },
       data: confirm ? { status: "active", confirmed_at: now } : { status: "rejected" },
       select: linkSelect,
     });
+    await audit(tx, req, confirm ? "parent_link.confirm" : "parent_link.reject", { type: "parent_student_link", id: result.id }, {
+      student_id: result.student_id,
+      parent_id: result.parent_id,
+    });
+    return result;
   });
   sendResponse(res, { data: updated });
 });
+
 const revokeSchemas = { params: z.object({ linkId: idParam }) };
 
 // POST /links/:linkId/revoke  (طالب أو ولي أمر أو أدمن، مسموح والطالب معلّق)
@@ -294,11 +307,17 @@ parentLinkingRouter.post("/links/:linkId/revoke", requireAuthAllowPending, valid
         data: { revoked_at: now },
       });
     }
-    return tx.parent_student_link.update({
+    const result = await tx.parent_student_link.update({
       where: { id: linkId },
       data: { status: "revoked", revoked_at: now, revoked_by: role },
       select: linkSelect,
     });
+    await audit(tx, req, "parent_link.revoke", { type: "parent_student_link", id: result.id }, {
+      student_id: result.student_id,
+      parent_id: result.parent_id,
+      revoked_by: role,
+    });
+    return result;
   });
 
   sendResponse(res, { data: updated });
