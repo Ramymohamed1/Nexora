@@ -9,6 +9,7 @@ import { sendResponse } from "../lib/response";
 import { requireAuthAllowPending } from "../middlewares/authPending";
 import { getValid, validate } from "../middlewares/validate";
 import { requireAuth } from "../middlewares/auth";
+import { idParam } from "../lib/schema";
 
 export const parentLinkingRouter = Router();
 
@@ -243,5 +244,62 @@ parentLinkingRouter.post("/student/link-codes/confirm", requireAuthAllowPending,
       select: linkSelect,
     });
   });
+  sendResponse(res, { data: updated });
+});
+const revokeSchemas = { params: z.object({ linkId: idParam }) };
+
+// POST /links/:linkId/revoke  (طالب أو ولي أمر أو أدمن، مسموح والطالب معلّق)
+parentLinkingRouter.post("/links/:linkId/revoke", requireAuthAllowPending, validate(revokeSchemas), async (req, res) => {
+  const { linkId } = getValid(req, revokeSchemas).params;
+  const role = req.user!.role;
+  const userId = req.user!.id;
+
+  const found = await prisma.parent_student_link.findUnique({
+    where: { id: linkId },
+    select: {
+      ...linkSelect,
+      parent_profile: { select: { user_id: true } },
+      student_profile: { select: { user_id: true } },
+    },
+  });
+
+  // لو الرابط مش بتاع المستخدم ده بنرد 404 عشان منكشفش إنه موجود
+  const notFound = createAppError("NOT_FOUND");
+  if (!found) throw notFound;
+  const isMine =
+    role === "admin" ||
+    (role === "parent" && found.parent_profile.user_id === userId) ||
+    (role === "student" && found.student_profile.user_id === userId);
+  if (!isMine) throw notFound;
+
+  const { parent_profile, student_profile, ...current } = found;
+
+  // لو الرابط اتقفل قبل كده بنرجّعه زي ما هو (نفس النتيجة لو الطلب اتكرر)
+  if (current.status !== "pending" && current.status !== "active") {
+    return sendResponse(res, { data: current });
+  }
+
+  const now = new Date();
+  const updated = await prisma.$transaction(async (tx) => {
+    if (current.link_code_id) {
+      await tx.parent_link_code.updateMany({
+        where: { id: current.link_code_id, used_at: null },
+        data: { used_at: now },
+      });
+    }
+    // لما ولي الأمر يلغي، بنقفل جلسات الطالب
+    if (role === "parent") {
+      await tx.refresh_token.updateMany({
+        where: { user_id: student_profile.user_id, revoked_at: null },
+        data: { revoked_at: now },
+      });
+    }
+    return tx.parent_student_link.update({
+      where: { id: linkId },
+      data: { status: "revoked", revoked_at: now, revoked_by: role },
+      select: linkSelect,
+    });
+  });
+
   sendResponse(res, { data: updated });
 });
