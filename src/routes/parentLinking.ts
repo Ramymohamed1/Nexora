@@ -94,7 +94,12 @@ parentLinkingRouter.post("/student/link-codes/resend", requireAuthAllowPending, 
 
   // الكود صالح 48 ساعة، ومش بعد activation_deadline (للطالب المعلّق بس)
   let expiresAt = now + CODE_TTL_MS;
-  if (student.pending && student.deadline) expiresAt = Math.min(expiresAt, student.deadline.getTime());
+ // الطالب اللي اتربط قبل كده (واتفك ربطه) مالوش مهلة تفعيل
+const everLinked =
+  (await prisma.parent_student_link.count({
+    where: { student_id: student.id, confirmed_at: { not: null } },
+  })) > 0;
+if (student.pending && student.deadline && !everLinked) expiresAt = Math.min(expiresAt, student.deadline.getTime());
   if (expiresAt <= now) throw createAppError("CODE_EXPIRED", "The activation period has ended");
 
   const code = generateLinkCode();
@@ -312,10 +317,28 @@ parentLinkingRouter.post("/links/:linkId/revoke", requireAuthAllowPending, valid
       data: { status: "revoked", revoked_at: now, revoked_by: role },
       select: linkSelect,
     });
+
+    // لو ده كان آخر ربط فعّال، الطالب يرجع pending_parent_link (بيحتفظ بحسابه وتقدمه)
+    const stillLinked = await tx.parent_student_link.count({
+      where: { student_id: result.student_id, status: "active" },
+    });
+    let returnedToPending = false;
+    if (stillLinked === 0) {
+      const moved = await tx.users.updateMany({
+        where: { id: student_profile.user_id, account_status: "active" },
+        data: {
+          account_status: "pending_parent_link",
+          activation_deadline: new Date(now.getTime() + 7 * 24 * HOUR),
+        },
+      });
+      returnedToPending = moved.count > 0;
+    }
+
     await audit(tx, req, "parent_link.revoke", { type: "parent_student_link", id: result.id }, {
       student_id: result.student_id,
       parent_id: result.parent_id,
       revoked_by: role,
+      student_returned_to_pending: returnedToPending,
     });
     return result;
   });
