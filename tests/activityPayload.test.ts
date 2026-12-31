@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { publicPayload } from "../src/lib/activityPayload";
+import { ANSWER_NAME_CORPUS, isAnswerKeyName, publicPayload } from "../src/lib/activityPayload";
 
 test("answer-like nested fields never reach students", () => {
   const out = publicPayload({
@@ -150,4 +150,83 @@ test("answer-order lists are reordered regardless of key casing", () => {
   const duplicateRoots = publicPayload({ id: "CASE", config: { palette: list }, Config: { Palette: list } }) as any;
   assert.deepEqual(duplicateRoots.config.palette, lower.config.palette);
   assert.deepEqual(duplicateRoots.Config.Palette, lower.config.palette);
+});
+
+
+test("string and numeric answer containers are stripped at every nested depth", () => {
+  const payload = {
+    stem_en: "Place the devices",
+    config: {
+      meta: {
+        grading: "A",
+        rubric: "full marks for X",
+        expected_order: "b,a,c",
+        expectedorder: "b,a",
+        nested: [{ answerkeys: "secret", answerkey: 7 }],
+      },
+      options: [{ id: "a", text_en: "Option A" }, { id: "b", text_en: "Option B" }],
+    },
+    title: "Visible title",
+    instructions_en: "Visible instructions",
+    order: ["first", "second"],
+    score_display: "Score: 2/3",
+  };
+  const out = publicPayload(payload) as any;
+  assert.deepEqual(out.config.meta, { nested: [{}] });
+  assert.deepEqual(out.config.options.map((option: any) => option.id).sort(), ["a", "b"]);
+  assert.equal(out.title, "Visible title");
+  assert.equal(out.instructions_en, "Visible instructions");
+  assert.deepEqual(out.order, ["first", "second"]);
+  assert.equal(out.score_display, "Score: 2/3");
+  assert.equal(out.config.meta.grading, undefined);
+  assert.equal(out.config.meta.rubric, undefined);
+  assert.equal(out.config.meta.expected_order, undefined);
+  assert.equal(out.config.meta.expectedorder, undefined);
+});
+
+test("answer-name corpus, compact ids, separators, case, and invisible Unicode all hide", () => {
+  const variants = new Set<string>();
+  for (const name of ANSWER_NAME_CORPUS) {
+    variants.add(name);
+    variants.add(name.toUpperCase());
+    variants.add(name.replace(/_/g, "-"));
+    variants.add(`${name}_opt1`);
+    variants.add(`opt1_${name}`);
+    variants.add(`\u200B${name}`);
+    variants.add(name.length > 3 ? `${name.slice(0, 3)}\u200B${name.slice(3)}` : `${name}\u2060`);
+  }
+  variants.add("answerKey2");
+  variants.add("ans\u200Bwerkeys");
+  variants.add("\uFEFFanswer_key");
+  variants.add("answer\u2060key");
+  variants.add("\u200Eis_correct_opt1");
+
+  for (const name of variants) {
+    assert.equal(isAnswerKeyName(name), true, `predicate: ${JSON.stringify(name)}`);
+    const out = publicPayload({ config: { metadata: { [name]: "secret" } } }) as any;
+    assert.deepEqual(out.config.metadata, {}, `student payload: ${JSON.stringify(name)}`);
+  }
+});
+
+test("10,000-deep objects, arrays, and repeatedly encoded JSON fail closed without RangeError", () => {
+  let deepObject: unknown = { answerkey: "DO_NOT_LEAK" };
+  let deepArray: unknown = { answerkey: "DO_NOT_LEAK" };
+  for (let index = 0; index < 10_000; index++) {
+    deepObject = { nested: deepObject };
+    deepArray = [deepArray];
+  }
+  assert.doesNotThrow(() => publicPayload({ stem_en: "question", config: deepObject }));
+  assert.doesNotThrow(() => publicPayload({ stem_en: "question", config: deepArray }));
+  assert.equal(publicPayload({ stem_en: "question", config: deepObject }), null);
+  assert.equal(publicPayload({ stem_en: "question", config: deepArray }), null);
+  assert.equal(publicPayload({ details_json: '\"{\"answerkey\":\"DO_NOT_LEAK\"' }), null);
+
+  let encoded = JSON.stringify({ answerkey: "DO_NOT_LEAK" });
+  for (let index = 0; index < 8; index++) encoded = JSON.stringify(encoded);
+  const out = publicPayload({ details_json: encoded }) as any;
+  let decoded: unknown = out.details_json;
+  for (let index = 0; index < 10 && typeof decoded === "string"; index++) {
+    try { decoded = JSON.parse(decoded); } catch { break; }
+  }
+  assert.doesNotMatch(JSON.stringify(decoded), /DO_NOT_LEAK|answerkey/i);
 });

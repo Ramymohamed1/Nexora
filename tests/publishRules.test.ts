@@ -8,6 +8,8 @@ import {
   skillPublishProblems,
   type PrerequisiteForPublish,
 } from "../src/lib/publishRules";
+import { lessonPublishProblems } from "../src/lib/curriculumInvariants";
+import { publicPayload } from "../src/lib/activityPayload";
 
 const option = (id: string, correct: boolean, text = `option ${id}`) => ({ id, text_en: text, text_ar: text, correct });
 
@@ -245,3 +247,91 @@ test("every seeded activity passes the publish rules (seed vs publish rules)", (
     if (problems.length) failures.push(`activity ${r[0]} (${r[3]}/${r[4]}): ${problems.map((p) => p.message).join("; ")}`);
   }
   assert.deepEqual(failures, []); }); test("duplicate option text in one language is refused even when the other differs", () => { const mk = (options: unknown[]) => activityPayloadProblems("single_choice", { stem_en: "q", options }); const dup = (p: { message: string }) => /unique in each language/.test(p.message); assert.ok(mk([{ id: "a", text_en: "Same", text_ar: "one", correct: true }, { id: "b", text_en: " same ", text_ar: "two" }]).some(dup)); assert.ok(mk([{ id: "a", text_en: "A", text_ar: "same", correct: true }, { id: "b", text_en: "B", text_ar: "same" }]).some(dup)); assert.deepEqual(mk([{ id: "a", text_en: "A", text_ar: "one", correct: true }, { id: "b", text_en: "B", text_ar: "two" }]), []); }); test("hollow scoring and config blocks are refused", () => { for (const scoring of [{}, { nested: [] }, { nested: [{}] }, { method: "placements" }, { type: "simulation", status: "draft" }]) { const problems = activityPayloadProblems("simulation", { instructions_en: "Drag", config: { items: [{ id: "a", label: "A" }] }, scoring, success_criteria_en: "6 of 8" }); assert.ok(problems.some((p) => p.field === "payload_json.scoring"), JSON.stringify(scoring)); } const hollowConfig = activityPayloadProblems("simulation", { instructions_en: "Drag", config: { items: [] }, scoring: { pass_threshold: 6 }, success_criteria_en: "6 of 8" }); assert.ok(hollowConfig.some((p) => p.field === "payload_json.config")); });
+
+
+test("simulation publish requires usable student-visible config after answer stripping", () => {
+  const base = {
+    type: "simulation",
+    question_set: "activity",
+    simulation_template: "sim",
+  };
+  const answerOnly = (config: unknown) => activityPublishProblems({
+    ...base,
+    payload_json: {
+      instructions_en: "Place the devices",
+      config,
+      scoring: { pass_threshold: 1 },
+      success_criteria_en: "Correct placement",
+    },
+  });
+  assert.ok(answerOnly({ meta: { answerkey: "a" } }).some((problem) => problem.field === "payload_json.config"));
+  assert.ok(answerOnly(JSON.stringify({ answerkeys: ["a"], expected_order: ["a"] })).some((problem) => problem.field === "payload_json.config"));
+  assert.ok(answerOnly({ hidden: true }).some((problem) => problem.field === "payload_json.config"));
+  assert.ok(answerOnly('\"{\"answerkey\":\"a\"').some((problem) => problem.field === "payload_json"));
+
+  const mixed = {
+    ...base,
+    payload_json: {
+      instructions_en: "Place the devices",
+      config: { label: "Visible board", answerkey: { a: 1 } },
+      scoring: { pass_threshold: 1 },
+      success_criteria_en: "Correct placement",
+    },
+  };
+  assert.deepEqual(activityPublishProblems(mixed), []);
+  assert.deepEqual((publicPayload(mixed.payload_json) as any).config, { label: "Visible board" });
+});
+
+test("10,000-deep publish payload and lesson JSON fail closed without RangeError", async () => {
+  let deepObject: unknown = { answerkey: "DO_NOT_LEAK" };
+  let deepArray: unknown = { answerkey: "DO_NOT_LEAK" };
+  for (let index = 0; index < 10_000; index++) {
+    deepObject = { nested: deepObject };
+    deepArray = [deepArray];
+  }
+  for (const config of [deepObject, deepArray]) {
+    const activity = {
+      type: "simulation", question_set: "activity", simulation_template: "sim",
+      payload_json: { instructions_en: "Do this", config, scoring: { pass_threshold: 1 }, success_criteria_en: "Done" },
+    };
+    let problems: ReturnType<typeof activityPublishProblems> | undefined;
+    assert.doesNotThrow(() => { problems = activityPublishProblems(activity); });
+    assert.ok(problems?.some((problem) => problem.field === "payload_json"));
+  }
+
+  let encodedConfig: unknown = JSON.stringify({ answerkey: "w1" });
+  for (let index = 0; index < 8; index++) encodedConfig = JSON.stringify(encodedConfig);
+  const encodedAnswerOnly = {
+    type: "simulation", question_set: "activity", simulation_template: "sim",
+    payload_json: { instructions_en: "Do this", config: encodedConfig, scoring: { pass_threshold: 1 }, success_criteria_en: "Done" },
+  };
+  assert.doesNotThrow(() => activityPublishProblems(encodedAnswerOnly));
+  assert.ok(activityPublishProblems(encodedAnswerOnly).some((problem) => problem.field === "payload_json.config"));
+
+  let deepLessonContent: unknown = { body: "content" };
+  for (let index = 0; index < 10_000; index++) deepLessonContent = { nested: deepLessonContent };
+  const deepLesson = {
+    lesson: { findUnique: async () => ({ content_json: deepLessonContent, content_ar: null, content_en: null }) },
+    activities: { findMany: async () => [] },
+  };
+  await assert.doesNotReject(lessonPublishProblems(deepLesson as never, 1));
+  assert.ok((await lessonPublishProblems(deepLesson as never, 1)).some((problem) => problem.field === "content"));
+});
+
+test("brief metadata remains hidden because CUR defines it as answer-order authoring data", () => {
+  const payload = {
+    title: "Student title",
+    instructions_en: "Student instructions",
+    brief_en: "1 desktop PC, 2 open laptop",
+    options: [{ id: "a", text_en: "A" }, { id: "b", text_en: "B" }],
+    order: ["first", "second"],
+    score_display: "2/3",
+  };
+  const student = publicPayload(payload) as any;
+  assert.equal(student.title, "Student title");
+  assert.equal(student.instructions_en, "Student instructions");
+  assert.equal(student.brief_en, undefined);
+  assert.deepEqual(student.options, payload.options);
+  assert.deepEqual(student.order, payload.order);
+  assert.equal(student.score_display, "2/3");
+});

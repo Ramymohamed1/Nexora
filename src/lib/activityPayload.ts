@@ -24,19 +24,19 @@ const TOP_LEVEL_HIDDEN = new Set([
 export const ANSWER_FLAG_KEYS = [
   "correct", "is_correct", "safe", "is_safe", "is_true", "is_valid", "correctness",
   "right", "is_right", "valid", "pass", "passing", "is_pass", "is_passing",
-  "is_answer", "true_answer",
+  "is_answer", "true_answer", "hidden", "is_hidden", "hidden_flag", "is_hidden_flag",
+  "answer_flag", "is_answer_flag", "correct_flag", "is_correct_flag",
   "points_to_fault", "hidden_fault", "planted_problems",
-];
+] as const;
 /** Keys whose value names the right item(s) by id. */
-export const ANSWER_REFERENCE_KEYS = ["hidden_fault", "planted_problems"];
+export const ANSWER_REFERENCE_KEYS = ["hidden_fault", "planted_problems"] as const;
 
 // Negative answer markers are hidden from students but do not mark an item as correct.
-const WRONG_FLAG_KEYS = ["wrong", "is_wrong"];
+const WRONG_FLAG_KEYS = ["wrong", "is_wrong"] as const;
 
 const HIDDEN_ANYWHERE = new Set([
   ...ANSWER_FLAG_KEYS, ...WRONG_FLAG_KEYS, "misconception",
   "answer", "also_accept", "answer_total_egp",
-  // Answer keys under non-standard names, incl. config.answer / config.scoring.
   "correct_answer", "correct_option_id", "correctOptionId", "answerKey",
   "solution", "expected_answer", "grading", "correct_order", "scoring", "rubric", "rubrics",
   "required_order", "flexible_pairs", "goal_checks",
@@ -44,61 +44,199 @@ const HIDDEN_ANYWHERE = new Set([
   "excluded", "check", "boot_order_first",
 ]);
 
-// Answer keys under names nobody listed yet (answers, correctAnswer, a future
-// rubric/grading_rubric/rubricCriteria, 
-// answer_key, right_option, config.isCorrect, assets[].brief_en, ...).
-// Token-based, so a legitimate key like "resolution" (contains "solution"
-// as letters) is not stripped. Illustration briefs are internal authoring
-// notes: the seeded drag-and-label briefs enumerate the targets in answer
-// order, so a brief is the answer key in prose.
-const HIDDEN_TOKENS = new Set([
-  "answer", "answers", "correct", "solution", "solutions", "brief", "briefs",
-  "explanation", "explanations", "feedback", "misconception", "misconceptions",
-  "scoring", "grading", "expected", "rationale", "correctness", "rubric", "rubrics",
+const ANSWER_CONTAINER_KEYS = [
+  "answer", "answers", "answerkey", "answerkeys", "answerid", "answerids",
+  "modelanswer", "modelanswers", "correctanswer", "correctanswers",
+  "correctoption", "correctoptions", "correctoptionid", "correctoptionids",
+  "correctchoice", "correctchoices", "correctfix", "correctfixes",
+  "correctid", "correctids", "correctname", "correctnames",
+  "rightanswer", "rightanswers", "rightoption", "rightoptions",
+  "rightchoice", "rightchoices", "rightfix", "rightfixes", "rightid", "rightids",
+  "rightname", "rightnames", "solution", "solutions", "expected", "expectedanswer",
+  "expectedanswers", "expectedorder", "expectedoption", "expectedoptions",
+  "expectedfix", "expectedfixes", "grading", "gradingrubric", "rubric", "rubrics",
+  "rubriccriteria", "brief", "briefs", "correctorder", "requiredorder", "alsoaccept",
+  "goalchecks", "flexiblepairs", "requiredlinks", "bootorderfirst", "scoring",
+  "successcriteria", "rationale", "key",
+] as const;
+
+/**
+ * Canonical corpus for answer-bearing names. Both student serialization and trigger
+ * validation call isAnswerKeyName(); do not add a second answer-name matcher elsewhere.
+ * Illustration briefs are intentionally included: the seeded drag-and-label briefs
+ * enumerate targets in answer order (see the existing illustration-brief regression test).
+ */
+export const ANSWER_NAME_CORPUS = [...ANSWER_FLAG_KEYS, ...ANSWER_CONTAINER_KEYS] as const;
+const ANSWER_NAME_COMPACT = new Set<string>(ANSWER_NAME_CORPUS.map((name) => name.replace(/[^a-z0-9]/g, "")));
+const ANSWER_FLAG_COMPACT = new Set<string>(ANSWER_FLAG_KEYS.map((name) => name.replace(/[^a-z0-9]/g, "")));
+const flagNameAliases = (names: Iterable<string>): string[] => [...names].flatMap((name) => [
+  `is${name}`, `flag${name}`, `isflag${name}`, `${name}flag`, `is${name}flag`, `flag${name}flag`, `isflag${name}flag`,
 ]);
+const ANSWER_NAME_ALIASES = new Set(flagNameAliases(ANSWER_NAME_COMPACT));
+const ANSWER_MARKERS = [...new Set([...ANSWER_NAME_COMPACT, ...ANSWER_NAME_ALIASES])].sort((a, b) => b.length - a.length);
+const ANSWER_FLAG_MARKERS = [...new Set([...ANSWER_FLAG_COMPACT, ...flagNameAliases(ANSWER_FLAG_COMPACT)])].sort((a, b) => b.length - a.length);
+const NEGATIVE_ANSWER_PREFIXES = ["notcorrect", "isnotcorrect", "notright", "isnotright", "nothidden", "isnothidden"];
+const NON_REFERENCE_ANSWER_NAMES = new Set(["answerimage", "answerimages", "answertotalegp"]);
 
-/** Spelling-insensitive key: requiredOrder, Required_Order and required-order are one name. */
-export const compactKey = (k: string): string => k.toLowerCase().replace(/[^a-z0-9]/g, "");
+/** Spelling-insensitive key; Unicode format/separator characters are removed as well. */
+export const compactKey = (k: string): string => k.normalize("NFKC").toLowerCase().replace(/[^a-z0-9]/g, "");
 
-// The payload is free-form, so a name hidden at one depth or in one spelling is hidden in all.
+const HIDDEN_TOKENS = new Set([
+  "explanation", "explanations", "feedback", "misconception", "misconceptions",
+]);
 const HIDDEN_COMPACT = new Set([
   ...HIDDEN_ANYWHERE,
   "success_criteria", "success_criteria_ar", "success_criteria_en",
   "wrong_actions", "is_safe", "key", "gradingrubric", "rubriccriteria",
 ].map(compactKey));
 const TOP_LEVEL_COMPACT = new Set([...TOP_LEVEL_HIDDEN].map(compactKey));
-// Match compact and tokenized answer names across student serialization and trigger validation.
-// Keep image/amount metadata out of trigger-id collection; those fields are hidden separately.
-const ANSWER_NAME = /answers?$|^solutions?$|^(correct|right)(option|choice|answer|fix|id|name)|^answerids?$/;
-const NON_REFERENCE_ANSWER_NAMES = new Set(["answerimage", "answerimages", "answertotalegp", "correctness"]);
 
-export function isAnswerKeyName(k: string): boolean {
-  const compact = compactKey(k);
-  if (NON_REFERENCE_ANSWER_NAMES.has(compact)) return false;
-  if (ANSWER_NAME.test(compact)) return true;
-  const tokens = k
+const normalizedName = (name: string): string => name.normalize("NFKC").replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g, "");
+
+/** Return a digit-bearing adjacent identifier encoded next to a known answer marker. */
+function embeddedIdForMarkers(name: string, markers: readonly string[]): string | undefined {
+  const normalized = normalizedName(name);
+  const compact = compactKey(normalized);
+  const positions: number[] = [];
+  for (let index = 0; index < normalized.length; index++) {
+    if (/[a-z0-9]/i.test(normalized[index])) positions.push(index);
+  }
+  const hasBoundaryBefore = (offset: number): boolean => {
+    if (offset === 0) return true;
+    const previousPosition = positions[offset - 1];
+    const currentPosition = positions[offset];
+    const previous = normalized[previousPosition];
+    const current = normalized[currentPosition];
+    return currentPosition > previousPosition + 1 || (/[a-z]/.test(previous) && /[A-Z]/.test(current)) || /\d/.test(previous);
+  };
+  const hasBoundaryAfter = (offset: number): boolean => {
+    if (offset >= positions.length) return true;
+    const previousPosition = positions[offset - 1];
+    const currentPosition = positions[offset];
+    const previous = normalized[previousPosition];
+    const current = normalized[currentPosition];
+    return currentPosition > previousPosition + 1 || (/[a-z]/.test(previous) && /[A-Z]/.test(current)) || /\d/.test(current);
+  };
+  const adjacentToken = (start: number, direction: -1 | 1): string => {
+    let cursor = start;
+    while (cursor >= 0 && cursor < normalized.length && !/[a-z0-9]/i.test(normalized[cursor])) cursor += direction;
+    const end = cursor;
+    while (cursor >= 0 && cursor < normalized.length && /[a-z0-9]/i.test(normalized[cursor])) cursor += direction;
+    const token = direction === 1 ? normalized.slice(end, cursor) : normalized.slice(cursor + 1, end + 1);
+    return token.replace(/[^a-z0-9]/gi, "");
+  };
+
+  for (const marker of markers) {
+    let offset = compact.indexOf(marker);
+    while (offset !== -1) {
+      if (hasBoundaryBefore(offset)) {
+        const markerEnd = positions[offset + marker.length - 1] + 1;
+        const after = offset + marker.length;
+        const suffix = compact.slice(after);
+        if (suffix && hasBoundaryAfter(after) ) {
+          const id = adjacentToken(markerEnd, 1);
+          if (id && /\d/.test(id)) return id;
+        }
+        // Also recognise compact marker+identifier spellings such as answerkeysopt1.
+        if (suffix && /[a-z]*\d+[a-z0-9]*$/.test(suffix)) return suffix;
+        if (offset > 0) {
+          const id = adjacentToken(positions[offset] - 1, -1);
+          if (id && /\d/.test(id)) return id;
+        }
+      }
+      offset = compact.indexOf(marker, offset + 1);
+    }
+  }
+  return undefined;
+}
+
+/** Whether this name is one of the correctness/hidden flag forms (optionally carrying an id). */
+export function isAnswerFlagName(name: string): boolean {
+  const compact = compactKey(name);
+  if (NEGATIVE_ANSWER_PREFIXES.some((prefix) => compact === prefix || compact.startsWith(`${prefix}opt`) || compact.startsWith(`${prefix}item`))) return false;
+  return ANSWER_FLAG_COMPACT.has(compact) || embeddedIdForMarkers(name, ANSWER_FLAG_MARKERS) !== undefined;
+}
+
+/** Extract an embedded item id from an answer/hidden flag name, in either order. */
+export function embeddedAnswerId(name: string): string | undefined {
+  if (isNonReferenceAnswerName(compactKey(name))) return undefined;
+  return embeddedIdForMarkers(name, ANSWER_MARKERS);
+}
+
+function isNonReferenceAnswerName(compact: string): boolean {
+  for (const name of NON_REFERENCE_ANSWER_NAMES) {
+    if (compact === name || (compact.startsWith(name) && /\d/.test(compact.slice(name.length)))) return true;
+  }
+  return false;
+}
+
+/** Shared answer-name predicate used by both publicPayload() and triggerRef.ts. */
+export function isAnswerKeyName(name: string): boolean {
+  const compact = compactKey(name);
+  if (NEGATIVE_ANSWER_PREFIXES.some((prefix) => compact === prefix || compact.startsWith(`${prefix}opt`) || compact.startsWith(`${prefix}item`))) return false;
+  if (isNonReferenceAnswerName(compact)) return false;
+  if (ANSWER_NAME_COMPACT.has(compact) || ANSWER_NAME_ALIASES.has(compact) || embeddedAnswerId(name) !== undefined) return true;
+  const tokens = normalizedName(name)
     .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .replace(/([A-Z])([A-Z][a-z])/g, "$1_$2")
     .toLowerCase()
-    .split(/[^a-z]+/)
+    .split(/[^a-z0-9]+/)
     .filter(Boolean);
-  return tokens.some((t) => ["answer", "answers", "correct", "right", "solution", "solutions"].includes(t));
+  return tokens.some((token) => ["answer", "answers", "correct", "right", "solution", "solutions", "expected", "grading", "rubric", "rubrics", "brief", "briefs"].includes(token));
 }
 
 function isHiddenKey(k: string): boolean {
   const compact = compactKey(k);
-  if (HIDDEN_COMPACT.has(compact) || isAnswerKeyName(k)) return true;
-  const tokens = k
+  if (isAnswerKeyName(k) || HIDDEN_COMPACT.has(compact)) return true;
+  const tokens = normalizedName(k)
     .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
     .toLowerCase()
     .split(/[^a-z]+/)
     .filter(Boolean);
-  if (tokens.some((t) => HIDDEN_TOKENS.has(t))) return true;
-  return tokens[0] === "right" && (tokens[1] === "option" || tokens[1] === "choice");
+  return tokens.some((token) => HIDDEN_TOKENS.has(token));
+}
 
+const MAX_PAYLOAD_DEPTH = 32;
+
+/** Inspect object/array values and JSON-encoded fragments without recursion. */
+export function isSafePayloadStructure(value: unknown): boolean {
+  const stack: { value: unknown; depth: number; exit?: boolean }[] = [{ value, depth: 0 }];
+  const active = new WeakSet<object>();
+  while (stack.length) {
+    const current = stack.pop()!;
+    const item = current.value;
+    if (current.exit) {
+      active.delete(item as object);
+      continue;
+    }
+    if (current.depth > MAX_PAYLOAD_DEPTH) return false;
+    if (typeof item === "string") {
+      const trimmed = item.trim();
+      if (trimmed.startsWith("{") || trimmed.startsWith("[") || trimmed.startsWith('"')) {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(trimmed);
+        } catch {
+          if (trimmed.startsWith("{") || trimmed.startsWith("[") || /^"\s*[\[{]/.test(trimmed)) return false;
+          continue;
+        }
+        stack.push({ value: parsed, depth: current.depth + 1 });
+      }
+      continue;
+    }
+    if (Array.isArray(item) || (item && typeof item === "object")) {
+      if (active.has(item as object)) return false;
+      active.add(item as object);
+      stack.push({ value: item, depth: current.depth, exit: true });
+      const children = Array.isArray(item) ? item : Object.values(item as Record<string, unknown>);
+      for (const child of children) stack.push({ value: child, depth: current.depth + 1 });
+    }
+  }
+  return true;
 }
 
 function strip(value: unknown, parentKey = "", seed = "", depth = 0): unknown {
-  if (depth > 32) return null;
+  if (depth > MAX_PAYLOAD_DEPTH) return null;
   if (typeof value === "string") {
     const trimmed = value.trim();
     if (trimmed.startsWith("{") || trimmed.startsWith("[") || trimmed.startsWith('"')) {
@@ -114,7 +252,7 @@ function strip(value: unknown, parentKey = "", seed = "", depth = 0): unknown {
           return JSON.stringify(strip(parsed, parentKey, seed, depth + 1));
         }
       } catch {
-        // Ordinary text that merely starts with a brace/bracket/quote is not structured JSON.
+        if (trimmed.startsWith("{") || trimmed.startsWith("[") || /^"\s*[\[{]/.test(trimmed)) return null;
       }
     }
     return value;
@@ -166,7 +304,7 @@ function reorder(value: unknown, seed: string, listName = ""): unknown {
 }
 
 export function publicPayload(payload: unknown): Record<string, unknown> | null {
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+  if (!payload || typeof payload !== "object" || Array.isArray(payload) || !isSafePayloadStructure(payload)) return null;
   const top: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(payload)) {
     if (!TOP_LEVEL_COMPACT.has(compactKey(k))) top[k] = v;

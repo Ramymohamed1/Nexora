@@ -6,6 +6,7 @@
  * the problems it found, in the same { field, message } shape the API already returns for validation
  * errors, so the admin sees which field to fix.
  */
+import { isSafePayloadStructure, publicPayload } from "./activityPayload";
 
 export interface Problem {
   field: string;
@@ -32,6 +33,9 @@ export function activityPayloadProblems(type: string, payload: unknown): Problem
   if (!isObject(payload)) {
     return [{ field: "payload_json", message: "the activity has no content: payload_json is missing or not an object" }];
   }
+  if (!isSafePayloadStructure(payload)) {
+    return [{ field: "payload_json", message: "the activity payload is malformed or nested too deeply (max 32 levels)" }];
+  }
   if (!PROMPT_KEYS.some((key) => filled(payload[key]))) {
     problems.push({ field: "payload_json", message: "the activity has no question or instruction text" });
   }
@@ -49,7 +53,31 @@ export function activityPayloadProblems(type: string, payload: unknown): Problem
       problems.push({ field: "payload_json.options", message: "option ids must be unique" });
     }
   }
-  const deepFilled = (v: unknown): boolean => filled(v) || (Array.isArray(v) ? v.some(deepFilled) : isObject(v) ? Object.entries(v).some(([k, x]) => !["type", "status", "version", "id", "method"].includes(k) && deepFilled(x)) : typeof v === "number" && Number.isFinite(v)); const hasConfig = isObject(payload.config) && deepFilled(payload.config);
+  const deepFilled = (value: unknown): boolean => {
+    const stack: { value: unknown; depth: number }[] = [{ value, depth: 0 }];
+    while (stack.length) {
+      const current = stack.pop()!;
+      if (current.depth > 32) return false;
+      const item = current.value;
+      if (filled(item) || (typeof item === "number" && Number.isFinite(item))) return true;
+      if (Array.isArray(item)) {
+        // Preserve CUR's existing simulation shape rule: a non-empty work-item
+        // collection is usable even when its only student-visible field is id.
+        if (item.some((child) => isObject(child) && typeof child.id === "string" && child.id.trim().length > 0)) return true;
+        for (const child of item) stack.push({ value: child, depth: current.depth + 1 });
+      } else if (isObject(item)) {
+        for (const [key, child] of Object.entries(item)) {
+          if (!["type", "status", "version", "id", "method"].includes(key))
+            stack.push({ value: child, depth: current.depth + 1 });
+        }
+      }
+    }
+    return false;
+  };
+  // A config that consists only of answer/hidden containers is not student work.
+  // Test the exact object that will be serialized to students, not the authoring payload.
+  const studentConfig = publicPayload(payload)?.config;
+  const hasConfig = isObject(studentConfig) && deepFilled(studentConfig);
 
   // The shape decides, not the type name: a troubleshooting question is often a plain multiple choice,
   // and a simulation is worked on rather than answered. Judging by type alone would refuse real content.

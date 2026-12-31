@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { normaliseTriggerRef } from "../src/lib/triggerRef";
+import { ANSWER_FLAG_KEYS, ANSWER_NAME_CORPUS, isAnswerKeyName, publicPayload } from "../src/lib/activityPayload";
 
 const payload = {
   options: [
@@ -126,6 +127,7 @@ test("answer-name true flags and hidden correct references cannot be trigger ref
     fixes: [{ id: "f1" }, { id: "f2" }],
     answer_images: ["image-1"],
     resolution: "1920 × 1080",
+    not_hidden: true,
   };
   assert.equal(normaliseTriggerRef("fixes:f2", legitimate).ref, "fixes:f2");
 });
@@ -181,4 +183,149 @@ test("a required step is not a misconception trigger (answer in required_order)"
   // Correct option smuggled through wrong_actions is still the answer.
   const smuggled = { options: [{ id: "a", correct: true }], wrong_actions: [{ id: "a" }] };
   assert.ok(normaliseTriggerRef("action:a", smuggled).problem);
+});
+
+
+test("string and numeric answer containers block each referenced item id", () => {
+  const payload = {
+    config: {
+      metadata: {
+        grading: "A",
+        rubric: "full marks for X",
+        expected_order: "b,a,c",
+        expectedorder: "b,a",
+        nested: [{ answerkeys: 7 }],
+      },
+    },
+    hypotheses: ["A", "X", "a", "b", "c"].map((id) => ({ id })),
+  };
+  for (const id of ["A", "X", "a", "b", "c", "7"]) {
+    assert.match(normaliseTriggerRef(`hypotheses:${id}`, payload).problem ?? "accepted", /is the correct answer/, id);
+  }
+  assert.deepEqual((publicPayload(payload) as any).config.metadata, { nested: [{}] });
+});
+
+test("compact ID-bearing answer and hidden flags reject the encoded item id", () => {
+  const cases: [string, string, unknown][] = [
+    ["answerkeys_opt1", "opt1", true],
+    ["opt1_answerkeys", "opt1", true],
+    ["answerKey2", "2", true],
+    ["is_correct_opt1", "opt1", "true"],
+    ["opt1_is_hidden", "opt1", 1],
+    ["hidden_opt1", "opt1", true],
+    ["isHiddenFlag_opt1", "opt1", "yes"],
+    ["isHiddenFlag_opt1", "opt1", 1],
+    ["isHiddenFlag_opt1", "opt1", "true"],
+    ["hidden_opt1", "opt1", "yes"],
+    ["hidden_opt1", "opt1", 1],
+    ["hidden_opt1", "opt1", "true"],
+    ["flagHidden42", "42", "true"],
+    ["is_correctness_46", "46", 1],
+    ["flag_answerkey_51", "51", true],
+    ["52_answerkeys", "52", true],
+    ["correctAB12", "AB12", true],
+    ["XY12_hidden", "XY12", "yes"],
+    ["modelAnswerAB12", "AB12", true],
+    ["AB12_modelAnswer", "AB12", true],
+    ["correct_42", "42", true],
+    ["isCorrect_43", "43", "true"],
+    ["flag_correct_44", "44", 1],
+    ["hidden_flag_47", "47", "yes"],
+    ["answer_flag_49", "49", true],
+    ["49_correct", "49", true],
+    ["50_is_hidden", "50", true],
+  ];
+  for (const [key, id, value] of cases) {
+    const payload = { hypotheses: [{ id }, { id: "safe" }], config: { [key]: value } };
+    assert.equal(isAnswerKeyName(key), true, key);
+    assert.equal((publicPayload(payload) as any).config[key], undefined, `student: ${key}`);
+    assert.match(normaliseTriggerRef(`hypotheses:${id}`, payload).problem ?? "accepted", /is the correct answer/, key);
+    assert.equal(normaliseTriggerRef("hypotheses:safe", payload).ref, "hypotheses:safe", key);
+  }
+});
+
+test("invisible Unicode in or around answer names is normalized identically", () => {
+  const cases: [string, string][] = [
+    ["ans\u200Bwerkeys", "a"],
+    ["\uFEFFanswer_key", "b"],
+    ["answer\u2060key", "c"],
+    ["\u200Eis_correct_opt1", "opt1"],
+  ];
+  for (const [key, id] of cases) {
+    const payload = { hypotheses: [{ id }, { id: "safe" }], config: { [key]: key.includes("is_correct") ? true : id } };
+    assert.equal(isAnswerKeyName(key), true, JSON.stringify(key));
+    assert.equal((publicPayload(payload) as any).config[key], undefined, JSON.stringify(key));
+    assert.match(normaliseTriggerRef(`hypotheses:${id}`, payload).problem ?? "accepted", /is the correct answer/, JSON.stringify(key));
+  }
+});
+
+test("one shared predicate governs the entire answer-name corpus and its spelling variants", () => {
+  const variants = new Set<string>();
+  for (const name of [...ANSWER_NAME_CORPUS, ...ANSWER_FLAG_KEYS]) {
+    variants.add(name);
+    variants.add(name.toUpperCase());
+    variants.add(name.replace(/_/g, "-"));
+    const compact = name.replace(/[^a-z0-9]/gi, "");
+    variants.add(compact);
+    variants.add(name.replace(/_([a-z])/g, (_match, letter: string) => letter.toUpperCase()));
+    variants.add(`${name}_opt1`);
+    variants.add(`opt1_${name}`);
+    variants.add(`${compact}opt1`);
+    variants.add(`opt1${compact}`);
+    variants.add(`\u200B${name}`);
+    variants.add(name.length > 3 ? `${name.slice(0, 3)}\u200B${name.slice(3)}` : `${name}\u2060`);
+  }
+  variants.add("answerKey2");
+  variants.add("flag_correct_42");
+  variants.add("correctness45");
+  variants.add("isHiddenFlag_opt1");
+  variants.add("opt1_is_hidden");
+  variants.add("\u200Eis_correct_opt1");
+  for (const key of variants) {
+    assert.equal(isAnswerKeyName(key), true, `shared predicate: ${JSON.stringify(key)}`);
+    const payload = { hypotheses: [{ id: "h1", [key]: true }, { id: "h2" }] };
+    const student = publicPayload(payload) as any;
+    assert.equal(student.hypotheses[0][key], undefined, `student hide: ${JSON.stringify(key)}`);
+    assert.match(normaliseTriggerRef("hypotheses:h1", payload).problem ?? "accepted", /is the correct answer/, `trigger: ${JSON.stringify(key)}`);
+    assert.equal(normaliseTriggerRef("hypotheses:h2", payload).ref, "hypotheses:h2", `safe item: ${JSON.stringify(key)}`);
+  }
+});
+
+test("deep objects, arrays, and JSON-encoded payloads fail closed without throwing", () => {
+  let deepObject: unknown = { answerkey: "DO_NOT_LEAK" };
+  let deepArray: unknown = { answerkey: "DO_NOT_LEAK" };
+  for (let index = 0; index < 10_000; index++) {
+    deepObject = { nested: deepObject };
+    deepArray = [deepArray];
+  }
+  for (const nested of [deepObject, deepArray]) {
+    const payload = { wrong_actions: ["w1"], nested };
+    let result: ReturnType<typeof normaliseTriggerRef> | undefined;
+    assert.doesNotThrow(() => { result = normaliseTriggerRef("action:w1", payload); });
+    assert.match(result?.problem ?? "accepted", /malformed or nested too deeply/);
+  }
+  let encoded = JSON.stringify({ wrong_actions: ["w1"], answerkey: "w1" });
+  for (let index = 0; index < 8; index++) encoded = JSON.stringify(encoded);
+  assert.match(normaliseTriggerRef("action:w1", encoded).problem ?? "accepted", /malformed or nested too deeply|correct answer/);
+  assert.match(normaliseTriggerRef("action:w1", { wrong_actions: ["w1"], details_json: '\"{\"answerkey\":\"w1\"' }).problem ?? "accepted", /malformed or nested too deeply/);
+});
+
+test("legitimate display fields remain visible and do not turn a wrong trigger into an answer", () => {
+  const payload = {
+    title: "Visible title",
+    instructions_en: "Visible instructions",
+    options: [{ id: "a", text_en: "Option A" }, { id: "b", text_en: "Option B" }],
+    hypotheses: [{ id: "h1", order: 1, score_display: "2/3", title: "Visible item" }, { id: "h2" }],
+    resolution: "1920 × 1080",
+    not_hidden: true,
+  };
+  const student = publicPayload(payload) as any;
+  assert.equal(student.title, "Visible title");
+  assert.equal(student.instructions_en, "Visible instructions");
+  assert.equal(student.hypotheses[0].order, 1);
+  assert.equal(student.hypotheses[0].score_display, "2/3");
+  assert.equal(student.hypotheses[0].title, "Visible item");
+  assert.equal(student.resolution, "1920 × 1080");
+  assert.equal(student.not_hidden, true);
+  assert.equal(normaliseTriggerRef("hypotheses:h1", payload).ref, "hypotheses:h1");
 });

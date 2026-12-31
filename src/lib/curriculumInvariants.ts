@@ -1,8 +1,30 @@
 import type { Prisma } from "../../generated/prisma/client";
 import { createAppError } from "./errors";
-import { isAnswerable, skillPublishProblems } from "./publishRules";  /** Only the delegates these checks read, so a transaction client and the plain client both fit without a cast. */ export type CurriculumDb = Pick<Prisma.TransactionClient, "lesson" | "activities" | "skills" | "lesson_skill" | "skill_prerequisite">;
+import { isAnswerable, skillPublishProblems } from "./publishRules";
+import { isSafePayloadStructure } from "./activityPayload";  /** Only the delegates these checks read, so a transaction client and the plain client both fit without a cast. */ export type CurriculumDb = Pick<Prisma.TransactionClient, "lesson" | "activities" | "skills" | "lesson_skill" | "skill_prerequisite">;
 
-const PRACTICAL_TYPES = new Set(["practical_task", "simulation", "troubleshooting"]); const hasMeaningfulContent = (v: unknown): boolean => typeof v === "string" ? v.trim().length > 0 : Array.isArray(v) ? v.some(hasMeaningfulContent) : !!v && typeof v === "object" ? Object.entries(v as Record<string, unknown>).some(([k, val]) => !["type", "status", "version", "id"].includes(k) && hasMeaningfulContent(val)) : false;
+const PRACTICAL_TYPES = new Set(["practical_task", "simulation", "troubleshooting"]);
+const hasMeaningfulContent = (value: unknown): boolean => {
+  if (!isSafePayloadStructure(value)) return false;
+  let meaningful = false;
+  const stack: { value: unknown; depth: number }[] = [{ value, depth: 0 }];
+  while (stack.length) {
+    const current = stack.pop()!;
+    if (current.depth > 32) return false;
+    const item = current.value;
+    if (typeof item === "string") {
+      if (item.trim().length > 0) meaningful = true;
+    } else if (Array.isArray(item)) {
+      for (const child of item) stack.push({ value: child, depth: current.depth + 1 });
+    } else if (item && typeof item === "object") {
+      for (const [key, child] of Object.entries(item as Record<string, unknown>)) {
+        if (!["type", "status", "version", "id"].includes(key))
+          stack.push({ value: child, depth: current.depth + 1 });
+      }
+    }
+  }
+  return meaningful;
+};
 
 const PAGE_SIZE = 1000; /* A fixed take would silently drop rows past the cap, so a broken activity (or the only valid lesson) beyond it would never be judged. Page through every row instead; the cap bounds each query, not the check. */ async function findAllPages<T>(fetchPage: (skip: number, take: number) => Promise<T[]>): Promise<T[]> { const rows: T[] = []; for (let skip = 0; ; skip += PAGE_SIZE) { const page = await fetchPage(skip, PAGE_SIZE); rows.push(...page); if (page.length < PAGE_SIZE) return rows; } } async function countValidPages<T>(fetchPage: (skip: number, take: number) => Promise<T[]>, isValid: (row: T) => boolean): Promise<number> { for (let skip = 0; ; skip += PAGE_SIZE) { const page = await fetchPage(skip, PAGE_SIZE); const count = page.filter(isValid).length; if (count > 0 || page.length < PAGE_SIZE) return count; } } export async function lessonPublishProblems(db: CurriculumDb, lessonId: number) {
   const [lesson, activities] = await Promise.all([

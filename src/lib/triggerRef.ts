@@ -4,18 +4,21 @@
  * `action:<actionId>` for a wrong simulation action. Bare ids are accepted
  * on input and normalised to the prefixed form.
  */
-import { ANSWER_FLAG_KEYS, ANSWER_REFERENCE_KEYS, compactKey, isAnswerKeyName } from "./activityPayload";
+import {
+  ANSWER_REFERENCE_KEYS,
+  compactKey,
+  embeddedAnswerId,
+  isAnswerFlagName,
+  isAnswerKeyName,
+  isSafePayloadStructure,
+} from "./activityPayload";
 
-// Positive correctness markers only. Negative `wrong` markers are hidden from
-// students, but must never be interpreted as marking an item as correct.
-const CORRECT_FLAG_KEYS = new Set(ANSWER_FLAG_KEYS.map(compactKey));
+// These are semantic value sets, not a second answer-name matcher.
 const REFERENCE_KEYS = new Set(ANSWER_REFERENCE_KEYS.map(compactKey));
-const TRUE_VALUES = new Set(["true", "correct", "1"]);
+const TRUE_VALUES = new Set(["true", "correct", "1", "yes", "on", "hidden"]);
+const MAX_PAYLOAD_DEPTH = 32;
 
-/**
- * String(value), or undefined when the value cannot be converted. payload_json is free-form, and
- * JSON such as {"toString": 1} makes String() throw a TypeError, which surfaced as a 500.
- */
+/** String(value), or undefined when the value cannot be converted. */
 function asText(value: unknown): string | undefined {
   try {
     return String(value);
@@ -29,16 +32,26 @@ function addId(ids: Set<string>, value: unknown): void {
   if (id !== undefined) ids.add(id);
 }
 
-/** True when an item is marked as the right one, however the flag is spelled. */
-function isMarkedCorrect(item: object): boolean {
-  return Object.entries(item).some(
-    ([k, v]) => (CORRECT_FLAG_KEYS.has(compactKey(k)) || isAnswerKeyName(k)) && (v === true || v === 1 || TRUE_VALUES.has(asText(v)?.toLowerCase() ?? "")),
-  );
+function isTruthyAnswerFlag(value: unknown): boolean {
+  if (value === true) return true;
+  if (typeof value === "number") return value === 1;
+  return typeof value === "string" && TRUE_VALUES.has(value.trim().toLowerCase());
 }
 
-/** Decode JSON-encoded payload fragments before searching for answer references and flags. */
+/** True when an item is marked right/hidden, however the flag is spelled. */
+function isMarkedCorrect(item: object): boolean {
+  return Object.entries(item).some(([key, value]) => {
+    if (!isAnswerKeyName(key)) return false;
+    // Boolean/numeric markers are unambiguous even inside an answer container;
+    // truthy strings are accepted only for explicit flag names (e.g. hidden="yes").
+    if (value === true || value === 1) return true;
+    return isAnswerFlagName(key) && isTruthyAnswerFlag(value);
+  });
+}
+
+/** Decode JSON-encoded fragments; normaliseTriggerRef first enforces the depth bound. */
 function decodeJsonStrings(value: unknown, depth = 0): unknown {
-  if (depth > 32) return value;
+  if (depth > MAX_PAYLOAD_DEPTH) return value;
   if (typeof value === "string") {
     const trimmed = value.trim();
     if (!trimmed.startsWith("{") && !trimmed.startsWith("[") && !trimmed.startsWith('"')) return value;
@@ -48,23 +61,42 @@ function decodeJsonStrings(value: unknown, depth = 0): unknown {
       return value;
     }
   }
-  if (Array.isArray(value)) return value.map((v) => decodeJsonStrings(v, depth + 1));
+  if (Array.isArray(value)) return value.map((item) => decodeJsonStrings(item, depth + 1));
   if (value && typeof value === "object")
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, decodeJsonStrings(v, depth + 1)]));
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, decodeJsonStrings(item, depth + 1)]));
   return value;
 }
 
-/** Ids of every item, at any depth, that is marked correct or safe. */
+/** Iterative object walker. Returns false rather than walking past the payload limit. */
+function walkObjects(value: unknown, visit: (item: Record<string, unknown>) => void): boolean {
+  const stack: { value: unknown; depth: number; exit?: boolean }[] = [{ value, depth: 0 }];
+  const active = new WeakSet<object>();
+  while (stack.length) {
+    const current = stack.pop()!;
+    const item = current.value;
+    if (current.exit) {
+      active.delete(item as object);
+      continue;
+    }
+    if (current.depth > MAX_PAYLOAD_DEPTH) return false;
+    if (Array.isArray(item) || (item && typeof item === "object")) {
+      if (active.has(item as object)) return false;
+      active.add(item as object);
+      stack.push({ value: item, depth: current.depth, exit: true });
+      const children = Array.isArray(item) ? item : Object.values(item as Record<string, unknown>);
+      if (!Array.isArray(item)) visit(item as Record<string, unknown>);
+      for (const child of children) stack.push({ value: child, depth: current.depth + 1 });
+    }
+  }
+  return true;
+}
+
+/** Ids of every item, at any depth, that is marked correct or hidden. */
 function markedIds(payload: unknown): Set<string> {
   const ids = new Set<string>();
-  const scan = (v: unknown) => {
-    if (Array.isArray(v)) return v.forEach(scan);
-    if (v && typeof v === "object") {
-      if ("id" in v && isMarkedCorrect(v)) addId(ids, (v as { id: unknown }).id);
-      Object.values(v).forEach(scan);
-    }
-  };
-  scan(payload);
+  if (!walkObjects(payload, (item) => {
+    if ("id" in item && isMarkedCorrect(item)) addId(ids, item.id);
+  })) ids.clear();
   return ids;
 }
 
@@ -74,87 +106,132 @@ export function payloadTriggerIds(payload: unknown): { wrongOptions: Set<string>
   const correctOptions = new Set<string>();
   const wrongActions = new Set<string>();
   const options = Array.isArray(p.options) ? p.options : [];
-  for (const o of options) {
-    if (o && typeof o === "object" && "id" in o) {
-      addId(isMarkedCorrect(o) ? correctOptions : wrongOptions, (o as any).id);
+  for (const option of options) {
+    if (option && typeof option === "object" && "id" in option) {
+      addId(isMarkedCorrect(option) ? correctOptions : wrongOptions, (option as { id: unknown }).id);
     }
   }
-  const collect = (v: unknown) => {
-    if (Array.isArray(v)) return v.forEach(collect);
-    if (v && typeof v === "object") {
-      const o = v as Record<string, unknown>;
-      for (const k of ["wrong_actions", "misconception_actions"]) {
-        const list = o[k];
-        if (Array.isArray(list))
-          for (const a of list) addId(wrongActions, typeof a === "object" && a ? (a as any).id ?? a : a);
+  if (!walkObjects(p, (item) => {
+    for (const key of ["wrong_actions", "misconception_actions"]) {
+      const list = item[key];
+      if (Array.isArray(list)) {
+        for (const action of list) {
+          const id = action && typeof action === "object" ? (action as { id?: unknown }).id ?? action : action;
+          addId(wrongActions, id);
+        }
       }
-      Object.values(o).forEach(collect);
     }
-  };
-  collect(p);
+  })) {
+    wrongOptions.clear();
+    correctOptions.clear();
+    wrongActions.clear();
+  }
   return { wrongOptions, correctOptions, wrongActions };
 }
 
 /**
- * Ids that are part of the correct answer wherever the payload keeps it:
- * config.required_order / correct_order (ordering simulations keep the
- * answer there, not as correct:true on the palette items), answer /
- * correct_answer / correct_option_id (id, list, or {label: target} map),
- * goal_checks and the ids of required_links.
- * A misconception trigger must never point at one of these.
+ * A string answer can be one id or a comma/space-separated order. Keep the whole
+ * value and its simple id tokens so e.g. expected_order="b,a,c" blocks each id.
  */
-const ANSWER_SECTIONS = new Set([
-  "requiredorder", "correctorder", "answer", "answers", "correctanswer", "correctanswers",
-  "correctoption", "correctoptions", "correctoptionid", "correctoptionids",
-  "answerkey", "solution", "solutions", "expectedanswer", "alsoaccept", "goalchecks",
-]);
+function collectAnswerIds(value: unknown, ids: Set<string>): void {
+  const stack: { value: unknown; depth: number }[] = [{ value, depth: 0 }];
+  while (stack.length) {
+    const current = stack.pop()!;
+    if (current.depth > MAX_PAYLOAD_DEPTH) return;
+    const item = current.value;
+    if (typeof item === "string") {
+      addId(ids, item);
+      for (const token of item.match(/[A-Za-z0-9]+(?:[_-][A-Za-z0-9]+)*/g) ?? []) addId(ids, token);
+    } else if (typeof item === "number") {
+      addId(ids, item);
+    } else if (Array.isArray(item)) {
+      for (const child of item) stack.push({ value: child, depth: current.depth + 1 });
+    } else if (item && typeof item === "object") {
+      for (const [key, child] of Object.entries(item as Record<string, unknown>)) {
+        ids.add(key);
+        stack.push({ value: child, depth: current.depth + 1 });
+      }
+    }
+  }
+}
 
+function collectAnswerReferences(value: unknown, ids: Set<string>): void {
+  const stack: { value: unknown; depth: number }[] = [{ value, depth: 0 }];
+  while (stack.length) {
+    const current = stack.pop()!;
+    if (current.depth > MAX_PAYLOAD_DEPTH) return;
+    const item = current.value;
+    if (typeof item === "string" || typeof item === "number") {
+      addId(ids, item);
+    } else if (Array.isArray(item)) {
+      for (const child of item) stack.push({ value: child, depth: current.depth + 1 });
+    } else if (item && typeof item === "object") {
+      const record = item as Record<string, unknown>;
+      if ("id" in record) addId(ids, record.id);
+      else for (const child of Object.values(record)) stack.push({ value: child, depth: current.depth + 1 });
+    }
+  }
+}
+
+function collectRequiredLinks(value: unknown, ids: Set<string>): void {
+  for (const link of Array.isArray(value) ? value : []) {
+    const id = (link as { id?: unknown } | null)?.id;
+    if (id !== undefined) addId(ids, id);
+  }
+}
+
+/**
+ * Answer IDs are discovered with the same isAnswerKeyName() rule used by student
+ * hiding. Flag values and required-link endpoints retain their specialised semantics.
+ */
 function correctAnswerIds(payload: unknown): Set<string> {
   const ids = new Set<string>();
-  const collect = (v: unknown) => {
-    if (typeof v === "string" || typeof v === "number") return void ids.add(String(v));
-    if (Array.isArray(v)) return v.forEach(collect);
-    if (v && typeof v === "object")
-      for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
-        ids.add(k);
-        collect(val);
-      }
-  };
-  // Only a required link's id names it. Its ends do not: the same two parts can be
-  // a required link and also a forbidden one (another amount or slot).
-  const collectLinks = (v: unknown) => {
-    for (const link of Array.isArray(v) ? v : []) {
-      const id = (link as { id?: unknown } | null)?.id;
-      if (id !== undefined) addId(ids, id);
+  const safe = walkObjects(payload, (item) => {
+    for (const [key, value] of Object.entries(item)) {
+      const compact = compactKey(key);
+      const embeddedId = embeddedAnswerId(key);
+      if (embeddedId !== undefined) ids.add(embeddedId);
+      if (isAnswerKeyName(key) && !isAnswerFlagName(key) && compact !== "requiredlinks") collectAnswerIds(value, ids);
+      if (REFERENCE_KEYS.has(compact)) collectAnswerReferences(value, ids);
+      if (compact === "requiredlinks") collectRequiredLinks(value, ids);
     }
-  };
-  // hidden_fault / planted_problems name the right items: take strings and ids only, so
-  // descriptive fields beside an id are not mistaken for answers.
-  const collectRefs = (v: unknown) => {
-    if (typeof v === "string" || typeof v === "number") return void ids.add(String(v));
-    if (Array.isArray(v)) return v.forEach(collectRefs);
-    if (v && typeof v === "object") {
-      if ("id" in v) return addId(ids, (v as { id: unknown }).id);
-      Object.values(v).forEach(collectRefs);
-    }
-  };
-  const scan = (v: unknown) => {
-    if (Array.isArray(v)) return v.forEach(scan);
-    if (v && typeof v === "object")
-      for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
-        const compact = compactKey(k);
-        if (ANSWER_SECTIONS.has(compact) || (isAnswerKeyName(k) && !CORRECT_FLAG_KEYS.has(compact))) collect(val);
-        if (REFERENCE_KEYS.has(compactKey(k))) collectRefs(val);
-        if (compactKey(k) === "requiredlinks") collectLinks(val);
-        scan(val);
-      }
-  };
-  scan(payload);
+  });
+  if (!safe) ids.clear();
   return ids;
+}
+
+function collectSectionIds(value: unknown, wantedId: string, ids: Set<string>): boolean {
+  let correct = false;
+  const stack: { value: unknown; depth: number }[] = [{ value, depth: 0 }];
+  while (stack.length) {
+    const current = stack.pop()!;
+    if (current.depth > MAX_PAYLOAD_DEPTH) return false;
+    const item = current.value;
+    if (Array.isArray(item)) {
+      for (const child of item) stack.push({ value: child, depth: current.depth + 1 });
+    } else if (item && typeof item === "object") {
+      const record = item as Record<string, unknown>;
+      if ("id" in record) {
+        addId(ids, record.id);
+        if (asText(record.id) === wantedId && isMarkedCorrect(record)) correct = true;
+      }
+      // forbidden_links entries are {a, b} pairs referenced as "a-b".
+      if ("a" in record && "b" in record) {
+        const a = asText(record.a);
+        const b = asText(record.b);
+        if (a !== undefined && b !== undefined) ids.add(`${a}-${b}`);
+      }
+      for (const child of Object.values(record)) stack.push({ value: child, depth: current.depth + 1 });
+    }
+  }
+  return correct;
 }
 
 /** Returns the canonical prefixed ref, or a problem message. */
 export function normaliseTriggerRef(ref: string, payload: unknown): { ref?: string; problem?: string } {
+  if (!isSafePayloadStructure(payload)) {
+    return { problem: `trigger_ref ${ref} cannot be verified: payload is malformed or nested too deeply` };
+  }
   const decodedPayload = decodeJsonStrings(payload);
   const { wrongOptions, correctOptions, wrongActions } = payloadTriggerIds(decodedPayload);
   const correctIds = correctAnswerIds(decodedPayload);
@@ -176,16 +253,12 @@ export function normaliseTriggerRef(ref: string, payload: unknown): { ref?: stri
     return { problem: `trigger_ref ${ref} is not a wrong option of this activity` };
   }
   if (kind === "action" || (!kind && wrongActions.has(id))) {
-    // A correct option/step listed as a wrong action is still the answer.
-    if (correctOptions.has(id) || correctIds.has(id) || markedIds(decodedPayload).has(id)) return { problem: `trigger_ref ${ref} is the correct answer` };
+    if (correctOptions.has(id) || correctIds.has(id) || markedIds(decodedPayload).has(id))
+      return { problem: `trigger_ref ${ref} is the correct answer` };
     if (wrongActions.has(id)) return { ref: `action:${id}` };
     return { problem: `trigger_ref ${ref} is not a wrong action of this activity` };
   }
-  // Seed data also references known payload sections, e.g. verify:v_skip,
-  // hypotheses:h_restart. Only these section names are accepted, the section
-  // must exist, and the referenced id must be listed in it. Any other key
-  // (options, stem_en, correct, ...) is not a trigger, so the correct answer
-  // cannot be smuggled in under a different prefix.
+  // Seed data also references known payload sections. Only these section names are accepted.
   const KNOWN_SECTIONS = new Set([
     "hypotheses", "verify", "check_questions", "fixes", "palette",
     "forbidden_links", "actions", "statements", "follow_up_questions",
@@ -194,34 +267,13 @@ export function normaliseTriggerRef(ref: string, payload: unknown): { ref?: stri
     const sectionIds = new Set<string>();
     let sectionSeen = false;
     let correctInSection = false;
-    const scan = (v: unknown) => {
-      if (Array.isArray(v)) return v.forEach(scan);
-      if (v && typeof v === "object") {
-        for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
-          if (k === kind) {
-            sectionSeen = true;
-            const collectIds = (x: unknown) => {
-              if (Array.isArray(x)) return x.forEach(collectIds);
-              if (x && typeof x === "object" && "id" in x) {
-                addId(sectionIds, (x as any).id);
-                if (asText((x as any).id) === id && isMarkedCorrect(x)) correctInSection = true;
-              }
-              // forbidden_links entries are {a, b} pairs referenced as "a-b".
-              if (x && typeof x === "object" && "a" in x && "b" in x) {
-                const a = asText((x as any).a);
-                const b = asText((x as any).b);
-                if (a !== undefined && b !== undefined) sectionIds.add(`${a}-${b}`);
-              }
-            };
-            collectIds(val);
-          }
-          scan(val);
-        }
-      }
-    };
-    scan(decodedPayload);
-    // e.g. palette:s_save where s_save is a required step in
-    // config.required_order: the item carries no correct:true flag.
+    const safe = walkObjects(decodedPayload, (item) => {
+      if (!Object.prototype.hasOwnProperty.call(item, kind)) return;
+      sectionSeen = true;
+      const foundCorrect = collectSectionIds(item[kind], id, sectionIds);
+      if (foundCorrect) correctInSection = true;
+    });
+    if (!safe) return { problem: `trigger_ref ${ref} cannot be verified: payload is nested too deeply` };
     if (correctInSection || correctIds.has(id) || correctOptions.has(id))
       return { problem: `trigger_ref ${ref} is the correct answer` };
     if (sectionSeen && sectionIds.has(id)) return { ref };
