@@ -8,6 +8,7 @@ import { prisma } from "../lib/prisma";
 import { sendResponse } from "../lib/response";
 import { requireAuthAllowPending } from "../middlewares/authPending";
 import { getValid, validate } from "../middlewares/validate";
+import { requireAuth } from "../middlewares/auth";
 
 export const parentLinkingRouter = Router();
 
@@ -113,4 +114,134 @@ parentLinkingRouter.post("/student/link-codes/resend", requireAuthAllowPending, 
 
   await sendLinkCode(target, code); // الكود مش بيرجع للطالب
   sendResponse(res, { status: 201, data: row });
+});
+const MAX_ATTEMPTS = 5;
+
+const approveSchemas = {
+  body: z.strictObject({ code: z.string().trim().min(1).max(32) }),
+};
+
+// POST /parent/link-codes/approve  (ولي الأمر)
+parentLinkingRouter.post("/parent/link-codes/approve", requireAuth("parent"), validate(approveSchemas), async (req, res) => {
+  const { code } = getValid(req, approveSchemas).body;
+  const now = new Date();
+
+  const parent = await prisma.parent_profile.findUnique({
+    where: { user_id: req.user!.id },
+    select: { id: true, users: { select: { email: true } } },
+  });
+  const parentEmail = parent?.users.email?.toLowerCase();
+  if (!parent || !parentEmail) throw createAppError("FORBIDDEN", "This account has no parent profile");
+
+  const found = await prisma.parent_link_code.findFirst({
+    where: { code_hash: hashLinkCode(code), used_at: null, replaced_at: null },
+  });
+
+  if (!found) {
+    // كود غلط: بنحسبها محاولة على الأكواد المفتوحة المبعوتة لإيميل ولي الأمر ده
+    const mine = await prisma.parent_link_code.findMany({
+      where: { parent_email: parentEmail, used_at: null, replaced_at: null, expires_at: { gt: now } },
+      select: { id: true, attempts_count: true },
+    });
+    if (mine.length > 0 && mine.every((c) => c.attempts_count >= MAX_ATTEMPTS)) {
+      throw createAppError("CODE_ATTEMPTS_EXCEEDED");
+    }
+    if (mine.length > 0) {
+      await prisma.parent_link_code.updateMany({
+        where: { id: { in: mine.map((c) => c.id) } },
+        data: { attempts_count: { increment: 1 } },
+      });
+    }
+    throw createAppError("CODE_INVALID");
+  }
+
+  if (found.parent_email !== parentEmail) throw createAppError("FORBIDDEN", "Parent email does not match the code");
+  if (found.attempts_count >= MAX_ATTEMPTS) throw createAppError("CODE_ATTEMPTS_EXCEEDED");
+  if (found.expires_at <= now) throw createAppError("CODE_EXPIRED");
+  if (found.approved_at) throw createAppError("LINK_ALREADY_EXISTS");
+
+  const live = await prisma.parent_student_link.findMany({
+    where: { student_id: found.student_id, status: { in: ["pending", "active"] } },
+    select: { parent_id: true },
+  });
+  if (live.some((l) => l.parent_id === parent.id)) throw createAppError("LINK_ALREADY_EXISTS");
+  if (live.length >= 2) throw createAppError("PARENT_LIMIT_REACHED");
+
+  try {
+    const link = await prisma.$transaction(async (tx) => {
+      await tx.parent_link_code.update({
+        where: { id: found.id },
+        data: { approved_at: now, parent_id: parent.id },
+      });
+      return tx.parent_student_link.create({
+        data: {
+          parent_id: parent.id,
+          student_id: found.student_id,
+          link_code_id: found.id,
+          status: "pending",
+          expires_at: found.expires_at,
+        },
+        select: linkSelect,
+      });
+    });
+    sendResponse(res, { data: link });
+  } catch (e) {
+    const err = e as { code?: string; message?: string };
+    if (err.code === "P2002") throw createAppError("LINK_ALREADY_EXISTS");
+    if (String(err.message).includes("more than 2 linked parents")) throw createAppError("PARENT_LIMIT_REACHED");
+    throw e;
+  }
+});
+const confirmSchemas = {
+  body: z.strictObject({ code: z.string().trim().min(1).max(32), confirm: z.boolean() }),
+};
+
+// POST /student/link-codes/confirm  (الطالب، مسموح وهو معلّق)
+parentLinkingRouter.post("/student/link-codes/confirm", requireAuthAllowPending, validate(confirmSchemas), async (req, res) => {
+  const { code, confirm } = getValid(req, confirmSchemas).body;
+  const student = await currentStudent(req);
+  const now = new Date();
+
+  const found = await prisma.parent_link_code.findFirst({
+    where: { student_id: student.id, code_hash: hashLinkCode(code), used_at: null, replaced_at: null },
+  });
+
+  if (!found) {
+    // كود غلط: بنحسبها محاولة على الأكواد المفتوحة للطالب ده
+    const open = await prisma.parent_link_code.findMany({
+      where: { student_id: student.id, used_at: null, replaced_at: null, expires_at: { gt: now } },
+      select: { id: true, attempts_count: true },
+    });
+    if (open.length > 0 && open.every((c) => c.attempts_count >= MAX_ATTEMPTS)) {
+      throw createAppError("CODE_ATTEMPTS_EXCEEDED");
+    }
+    if (open.length > 0) {
+      await prisma.parent_link_code.updateMany({
+        where: { id: { in: open.map((c) => c.id) } },
+        data: { attempts_count: { increment: 1 } },
+      });
+    }
+    throw createAppError("CODE_INVALID");
+  }
+
+  if (found.attempts_count >= MAX_ATTEMPTS) throw createAppError("CODE_ATTEMPTS_EXCEEDED");
+  if (found.expires_at <= now) throw createAppError("CODE_EXPIRED");
+  if (!found.approved_at) throw createAppError("PARENT_APPROVAL_PENDING");
+
+  const link = await prisma.parent_student_link.findFirst({
+    where: { link_code_id: found.id, status: "pending" },
+    select: { id: true },
+  });
+  if (!link) throw createAppError("CODE_INVALID");
+
+  // confirm=true بيفعّل الربط (والـ trigger في الداتابيز بيفعّل حساب الطالب)، و false بيرفضه
+  const updated = await prisma.$transaction(async (tx) => {
+    await tx.parent_link_code.update({ where: { id: found.id }, data: { used_at: now } });
+    return tx.parent_student_link.update({
+      where: { id: link.id },
+      data: confirm ? { status: "active", confirmed_at: now } : { status: "rejected" },
+      select: linkSelect,
+    });
+  });
+  sendResponse(res, { data: updated });
 });
