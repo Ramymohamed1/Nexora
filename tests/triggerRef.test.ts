@@ -90,10 +90,12 @@ test("all 308 seeded activities re-save: every seed mapping passes the validator
   const payloadById = new Map(acts.map((a) => [+a[0], JSON.parse(a[11].replace(/::jsonb$/, ""))]));
   assert.equal(new Set(maps.map((m) => m[0])).size, 308);
   assert.equal(maps.length, 620);
-  for (const [actId, , ref] of maps) {
-    const r = normaliseTriggerRef(ref, payloadById.get(+actId));
-    assert.equal(r.problem, undefined, `activity ${actId} ref ${ref}: ${r.problem}`);
-  }
+  // Report every rejected mapping at once, not only the first.
+  const rejected = maps.flatMap(([actId, , ref]) => {
+    const { problem } = normaliseTriggerRef(ref, payloadById.get(+actId));
+    return problem ? [`activity ${actId} ref ${ref}: ${problem}`] : [];
+  });
+  assert.deepEqual(rejected, []);
 });
 
 test("correct answer cannot be smuggled under another prefix or bare key", () => {

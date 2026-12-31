@@ -83,6 +83,7 @@ export const compactKey = (k: string): string => k.normalize("NFKC").toLowerCase
 
 const HIDDEN_TOKENS = new Set([
   "explanation", "explanations", "feedback", "misconception", "misconceptions",
+  "rationale", "rationales",
 ]);
 const HIDDEN_COMPACT = new Set([
   ...HIDDEN_ANYWHERE,
@@ -185,9 +186,12 @@ export function isAnswerKeyName(name: string): boolean {
   return tokens.some((token) => ["answer", "answers", "correct", "right", "solution", "solutions", "expected", "grading", "rubric", "rubrics", "brief", "briefs"].includes(token));
 }
 
+// Separator-less language spellings (rationaleen, explanationar) have no token boundary.
+const EXPLAINER_KEY = /^(?:rationales?|explanations?)(?:en|ar)?$/;
+
 function isHiddenKey(k: string): boolean {
   const compact = compactKey(k);
-  if (isAnswerKeyName(k) || HIDDEN_COMPACT.has(compact)) return true;
+  if (isAnswerKeyName(k) || HIDDEN_COMPACT.has(compact) || EXPLAINER_KEY.test(compact)) return true;
   const tokens = normalizedName(k)
     .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
     .toLowerCase()
@@ -197,6 +201,21 @@ function isHiddenKey(k: string): boolean {
 }
 
 const MAX_PAYLOAD_DEPTH = 32;
+
+/**
+ * An unparseable string is broken JSON (fail closed) only when it has JSON structure.
+ * Prose that merely opens with a bracket ("[F2] opens Setup") is ordinary text.
+ */
+function looksLikeBrokenJson(trimmed: string): boolean {
+  const body = trimmed.replace(/^(?:"\s*)+/, "");
+  if (!body.startsWith("{") && !body.startsWith("[")) return false;
+  if (/^(?:\{\s*["'\\]|\[\s*(?:["'{\\]|\[\s*["'{\[\]\d]))/.test(body)) return true;
+  // A fragment that names a hidden key still fails closed, e.g. {answer: 'b'}.
+  const keys = body.startsWith("{")
+    ? /([A-Za-z_][\w-]*)\\*["']?\s*[:=]/g
+    : /["']([A-Za-z_][\w-]*)\\*["']\s*:/g;
+  return [...body.matchAll(keys)].some((match) => isHiddenKey(match[1]));
+}
 
 /** Inspect object/array values and JSON-encoded fragments without recursion. */
 export function isSafePayloadStructure(value: unknown): boolean {
@@ -217,7 +236,7 @@ export function isSafePayloadStructure(value: unknown): boolean {
         try {
           parsed = JSON.parse(trimmed);
         } catch {
-          if (trimmed.startsWith("{") || trimmed.startsWith("[") || /^"\s*[\[{]/.test(trimmed)) return false;
+          if (looksLikeBrokenJson(trimmed)) return false;
           continue;
         }
         stack.push({ value: parsed, depth: current.depth + 1 });
@@ -252,7 +271,7 @@ function strip(value: unknown, parentKey = "", seed = "", depth = 0): unknown {
           return JSON.stringify(strip(parsed, parentKey, seed, depth + 1));
         }
       } catch {
-        if (trimmed.startsWith("{") || trimmed.startsWith("[") || /^"\s*[\[{]/.test(trimmed)) return null;
+        if (looksLikeBrokenJson(trimmed)) return null;
       }
     }
     return value;

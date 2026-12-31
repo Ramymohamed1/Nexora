@@ -17,6 +17,11 @@ import {
 const REFERENCE_KEYS = new Set(ANSWER_REFERENCE_KEYS.map(compactKey));
 const TRUE_VALUES = new Set(["true", "correct", "1", "yes", "on", "hidden"]);
 const MAX_PAYLOAD_DEPTH = 32;
+// Explanatory prose mentions words like "a"; it names ids only when the whole value is an id list.
+const PROSE_KEY = /^(?:rationales?|briefs?|successcriteria)(?:en|ar)?$/;
+const ID_LIST = /^\s*[\w-]+(?:\s*[,;|>]\s*[\w-]+)*\s*$/;
+// Members of these sections are questions, not answer choices.
+const QUESTION_SECTIONS = new Set(["check_questions", "follow_up_questions"]);
 
 /** String(value), or undefined when the value cannot be converted. */
 function asText(value: unknown): string | undefined {
@@ -191,7 +196,8 @@ function correctAnswerIds(payload: unknown): Set<string> {
       const compact = compactKey(key);
       const embeddedId = embeddedAnswerId(key);
       if (embeddedId !== undefined) ids.add(embeddedId);
-      if (isAnswerKeyName(key) && !isAnswerFlagName(key) && compact !== "requiredlinks") collectAnswerIds(value, ids);
+      const prose = PROSE_KEY.test(compact) && typeof value === "string" && !ID_LIST.test(value);
+      if (isAnswerKeyName(key) && !isAnswerFlagName(key) && compact !== "requiredlinks" && !prose) collectAnswerIds(value, ids);
       if (REFERENCE_KEYS.has(compact)) collectAnswerReferences(value, ids);
       if (compact === "requiredlinks") collectRequiredLinks(value, ids);
     }
@@ -225,6 +231,15 @@ function collectSectionIds(value: unknown, wantedId: string, ids: Set<string>): 
     }
   }
   return correct;
+}
+
+/** True when the section lists a question (it has its own options) under this id. */
+function hasSubQuestion(section: unknown, id: string): boolean {
+  return Array.isArray(section) && section.some((entry) => {
+    const question = entry as { id?: unknown; options?: unknown } | null;
+    return question !== null && typeof question === "object" && "id" in question
+      && Array.isArray(question.options) && asText(question.id) === id;
+  });
 }
 
 /** Returns the canonical prefixed ref, or a problem message. */
@@ -267,13 +282,17 @@ export function normaliseTriggerRef(ref: string, payload: unknown): { ref?: stri
     const sectionIds = new Set<string>();
     let sectionSeen = false;
     let correctInSection = false;
+    let subQuestion = false;
     const safe = walkObjects(decodedPayload, (item) => {
       if (!Object.prototype.hasOwnProperty.call(item, kind)) return;
       sectionSeen = true;
       const foundCorrect = collectSectionIds(item[kind], id, sectionIds);
       if (foundCorrect) correctInSection = true;
+      if (QUESTION_SECTIONS.has(kind) && hasSubQuestion(item[kind], id)) subQuestion = true;
     });
     if (!safe) return { problem: `trigger_ref ${ref} cannot be verified: payload is nested too deeply` };
+    // The sub-question's own answer, or a scoring weight keyed by its id, does not make it an answer.
+    if (subQuestion) return { ref };
     if (correctInSection || correctIds.has(id) || correctOptions.has(id))
       return { problem: `trigger_ref ${ref} is the correct answer` };
     if (sectionSeen && sectionIds.has(id)) return { ref };
