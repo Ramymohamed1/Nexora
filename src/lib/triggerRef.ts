@@ -11,7 +11,11 @@ import {
   isAnswerFlagName,
   isAnswerKeyName,
   isFaultReferenceName,
+  isItemJudgement,
+  isNegativeJudgement,
   isSafePayloadStructure,
+  itemIds,
+  namedItems,
 } from "./activityPayload";
 
 // These are semantic value sets, not a second answer-name matcher.
@@ -20,6 +24,7 @@ const TRUE_VALUES = new Set(["true", "correct", "1", "yes", "on", "hidden", "y",
 // String values that switch a flag on or off; any other id-like string names an item.
 const FLAG_WORDS = new Set(["true", "false", "yes", "no", "on", "off", "correct", "hidden", "wrong", "incorrect", "none", "null"]);
 const MAX_PAYLOAD_DEPTH = 32;
+const NO_IDS: ReadonlySet<string> = new Set();
 // Explanatory prose mentions words like "a"; it names ids only when the whole value is an id list.
 const PROSE_KEY = /rationale|explanation|feedback|^(?:briefs?|successcriteria)(?:en|ar)?$/;
 const ID_LIST = /^\s*[\w-]+(?:\s*[,;|>]\s*[\w-]+)*\s*$/;
@@ -53,6 +58,8 @@ function isMarkedCorrect(item: object): boolean {
   return Object.entries(item).some(([key, value]) => {
     // incorrect:false / wrong:false mark the right item.
     if (value === false && /^(?:is)?(?:incorrect|wrong|notcorrect|notright)$/.test(compactKey(key))) return true;
+    // A boolean verdict on the item ("safe_component": true, "wrong_part": false) marks it too.
+    if (typeof value === "boolean" && isItemJudgement(key, value, item, NO_IDS) && value !== isNegativeJudgement(key)) return true;
     if (!isAnswerKeyName(key)) return false;
     // Boolean/numeric markers are unambiguous even inside an answer container;
     // truthy strings are accepted only for explicit flag names (e.g. hidden="yes").
@@ -220,23 +227,27 @@ function collectRequiredLinks(value: unknown, ids: Set<string>): void {
  */
 function correctAnswerIds(payload: unknown): Set<string> {
   const ids = new Set<string>();
+  const known = itemIds(payload);
   const safe = walkObjects(payload, (item) => {
     for (const [key, value] of Object.entries(item)) {
       const compact = compactKey(key);
       const embeddedId = embeddedAnswerId(key);
       if (embeddedId !== undefined) ids.add(embeddedId);
       const prose = PROSE_KEY.test(compact) && typeof value === "string" && !ID_LIST.test(value);
-      if (isAnswerKeyName(key) && !isAnswerFlagName(key) && compact !== "requiredlinks" && !prose) collectAnswerIds(value, ids);
-      if (REFERENCE_KEYS.has(compact) || isFaultReferenceName(key)) collectAnswerReferences(value, ids);
       // A number on "safe" or "pass" is a switch or a threshold, not an item id.
-      const threshold = /^(?:is)?(?:safe|valid|pass|passing|true)$/.test(compact)
+      const threshold = /^(?:is|flag|isflag)?(?:safe|valid|pass|passing|true)(?:flag)?$/.test(compact)
         && (typeof value === "number" || typeof value === "string") && /^\d+(\.\d+)?$/.test(String(value));
+      if (isAnswerKeyName(key) && !isAnswerFlagName(key) && compact !== "requiredlinks" && !prose && !threshold) collectAnswerIds(value, ids);
+      if (REFERENCE_KEYS.has(compact) || isFaultReferenceName(key)) collectAnswerReferences(value, ids);
       if (isAnswerKeyName(key) && isAnswerFlagName(key) && !threshold) collectFlagIds(value, "id" in item, ids);
       // Explicit rationale id lists name the right justification.
       const isId = (v: unknown) => typeof v === "string" && ID_LIST.test(v);
       const idList = isId(value) || (Array.isArray(value) && value.every(isId));
       if (/^rationales?(?:option|choice)?ids?$/.test(compact) || (compact === "rationales" && idList)) collectAnswerIds(value, ids);
       if (compact === "requiredlinks") collectRequiredLinks(value, ids);
+      // Whatever the noun, a judging key that names items ("safe_components") names the right ones.
+      if (!isNegativeJudgement(key) && isItemJudgement(key, value, item, known))
+        for (const id of namedItems(value, known)) ids.add(id);
     }
   });
   if (!safe) ids.clear();

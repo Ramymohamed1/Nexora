@@ -82,7 +82,7 @@ const NON_REFERENCE_ANSWER_NAMES = new Set(["answerimage", "answerimages", "answ
 const NOUN = "(?:opt|option|choice|fix|item|answer|id|action|step|hypothesis|hypothese|statement|label|check|justification)";
 const NEGATIVE_MARKER = new RegExp(
   `^(?:(?:is|flag|isflag)?(?:incorrect|wrong|notcorrect|isnotcorrect|notright|isnotright)s?(?:${NOUN}(?:e?s)?)?(?:ids?)?(?:flag)?\\d*`
-  + `|${NOUN}(?:e?s)?(?:is)?(?:incorrect|wrong)|isfalse|false${NOUN}(?:e?s)?(?:ids?)?|(?:is)?distractors?(?:${NOUN}(?:e?s)?)?(?:ids?)?)$`);
+  + `|${NOUN}(?:e?s)?(?:is)?(?:incorrect|wrong)|isfalse|false(?!label)${NOUN}(?:e?s)?(?:ids?)?|(?:is)?distractors?(?:${NOUN}(?:e?s)?)?(?:ids?)?)$`);
 // Separator-less compounds ("correctindex", "hardwaresolution") carry the stems the token rule
 // matches. Only whole ordinary words are exempt, never part of a longer word.
 const ANSWER_STEM = /correct|answer|solution|expected|rubric|grading/;
@@ -93,6 +93,60 @@ const ALIAS_FLAGS = new Set(["accepted", "acceptedids", "isaccepted", "isbest", 
 
 /** Spelling-insensitive key; Unicode format/separator characters are removed as well. */
 export const compactKey = (k: string): string => k.normalize("NFKC").toLowerCase().replace(/[^a-z0-9]/g, "");
+
+// A key that judges ("safe_components", "wrong_causes") and names this activity's own items is an
+// answer key whatever noun it uses. "safe_mode": true and message text are not.
+const JUDGEMENT = /correct|answer|solution|expected|rubric|grading|right|safe|true|false|valid|best|accepted|optimal|winn|hidden|planted|(?<!de)fault|culprit|rootcause|wrong|distract|rationale|justif/;
+const GRADE_KEY = /^(?:max)?(?:scores?|points?|pts|marks?|grades?|weights?|weighting|credit|fraction)(?:value|awarded)?$/;
+
+export const isNegativeJudgement = (name: string): boolean =>
+  /wrong|incorrect|distract|false|notcorrect|notright|nothidden|unsafe|invalid/.test(compactKey(name));
+
+/** Every item id in a depth-checked payload, JSON-encoded parts included. */
+export function itemIds(payload: unknown): Set<string> {
+  const ids = new Set<string>();
+  const stack: unknown[] = [payload];
+  while (stack.length) {
+    const item = stack.pop();
+    if (typeof item === "string") {
+      if (!/^\s*[[{"]/.test(item)) continue;
+      try {
+        stack.push(JSON.parse(item.trim()));
+      } catch {
+        // not JSON: there are no ids to read
+      }
+    } else if (item && typeof item === "object") {
+      for (const [key, child] of Object.entries(item)) {
+        if (key === "id" && (typeof child === "string" || typeof child === "number")) ids.add(String(child));
+        stack.push(child);
+      }
+    }
+  }
+  return ids;
+}
+
+/** The item ids a value consists of ("a b", ["a"], {a: true}); empty when it is anything else. */
+export function namedItems(value: unknown, ids: ReadonlySet<string>): string[] {
+  if (typeof value === "string") {
+    const words = value.split(/[\s,;|>\/+&()\[\].]+/).filter((word) => word && word !== "and" && word !== "or");
+    return words.every((word) => ids.has(word)) ? words : [];
+  }
+  if (Array.isArray(value)) {
+    const found = value.map((v) => (typeof v === "number" ? (ids.has(String(v)) ? [String(v)] : []) : namedItems(v, ids)));
+    return found.every((list) => list.length > 0) ? found.flat() : [];
+  }
+  if (value && typeof value === "object") {
+    const entries = Object.entries(value);
+    return entries.every(([key, on]) => ids.has(key) && typeof on === "boolean") ? entries.filter(([, on]) => on).map(([key]) => key) : [];
+  }
+  return [];
+}
+
+/** A boolean verdict on an item, or a judging key whose value names items. */
+export function isItemJudgement(key: string, value: unknown, holder: object, ids: ReadonlySet<string>): boolean {
+  if (!JUDGEMENT.test(compactKey(key))) return false;
+  return typeof value === "boolean" ? "id" in holder : namedItems(value, ids).length > 0;
+}
 
 const HIDDEN_TOKENS = new Set([
   "explanation", "explanations", "feedback", "misconception", "misconceptions",
@@ -278,7 +332,7 @@ export function isSafePayloadStructure(value: unknown): boolean {
   return true;
 }
 
-function strip(value: unknown, parentKey = "", seed = "", depth = 0): unknown {
+function strip(value: unknown, parentKey = "", seed = "", depth = 0, ids: ReadonlySet<string> = new Set()): unknown {
   if (depth > MAX_PAYLOAD_DEPTH) return null;
   if (typeof value === "string") {
     const trimmed = value.trim();
@@ -286,13 +340,13 @@ function strip(value: unknown, parentKey = "", seed = "", depth = 0): unknown {
       try {
         const parsed: unknown = JSON.parse(trimmed);
         if (parsed && typeof parsed === "object") {
-          const cleaned = strip(parsed, parentKey, seed, depth + 1);
+          const cleaned = strip(parsed, parentKey, seed, depth + 1, ids);
           return JSON.stringify(reorder(cleaned, seed, parentKey));
         }
         // Decode JSON strings recursively too, so double-encoded JSON cannot
         // hide an answer-bearing object behind an extra quoting layer.
         if (typeof parsed === "string" && parsed !== value) {
-          return JSON.stringify(strip(parsed, parentKey, seed, depth + 1));
+          return JSON.stringify(strip(parsed, parentKey, seed, depth + 1, ids));
         }
       } catch {
         if (looksLikeBrokenJson(trimmed)) return null;
@@ -300,20 +354,20 @@ function strip(value: unknown, parentKey = "", seed = "", depth = 0): unknown {
     }
     return value;
   }
-  if (Array.isArray(value)) return value.map((v) => strip(v, parentKey, seed, depth + 1));
+  if (Array.isArray(value)) return value.map((v) => strip(v, parentKey, seed, depth + 1, ids));
   if (value && typeof value === "object") {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) {
       // Stringified JSON bypasses payloadProblem's object-key ASCII check;
       // reject those keys here as well as answer-bearing names.
-      if (/[^\x00-\x7F]/.test(k) || isHiddenKey(k)) continue;
+      if (/[^\x00-\x7F]/.test(k) || isHiddenKey(k) || isItemJudgement(k, v, value, ids)) continue;
       // tradeoff statements: "kind" (advantage / disadvantage) is the answer
       if (compactKey(k) === "kind" && compactKey(parentKey) === "statements") continue;
       if (compactKey(k) === "ok" && compactKey(parentKey) === "readings") continue;
       // Per-choice marks say which choice is right. Non-numeric "points" (shapes) stay.
-      if (/^(?:scores?|points?|marks?|grades?|weight|credit)$/.test(compactKey(k)) && (REORDERED_LISTS.has(compactKey(parentKey)) || ["actions", "steps"].includes(compactKey(parentKey)))
+      if (GRADE_KEY.test(compactKey(k)) && ("id" in value || REORDERED_LISTS.has(compactKey(parentKey)) || ["actions", "steps"].includes(compactKey(parentKey)))
         && (typeof v === "number" || typeof v === "boolean" || (typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v.trim())))) continue;
-      out[k] = strip(v, k, seed, depth + 1);
+      out[k] = strip(v, k, seed, depth + 1, ids);
     }
     return out;
   }
@@ -356,7 +410,7 @@ export function publicPayload(payload: unknown): Record<string, unknown> | null 
     if (!TOP_LEVEL_COMPACT.has(compactKey(k))) top[k] = v;
   }
   const seed = JSON.stringify(top.id ?? top.stem_en ?? top.instructions_en ?? top.task_en ?? "");
-  const out = strip(top, "", seed) as Record<string, unknown>;
+  const out = strip(top, "", seed, 0, itemIds(payload)) as Record<string, unknown>;
   // Lists are answer-ordered wherever they sit; only top-level options keep the authored order.
   for (const key of Object.keys(out)) {
     if (compactKey(key) !== "options") out[key] = reorder(out[key], seed, key);
