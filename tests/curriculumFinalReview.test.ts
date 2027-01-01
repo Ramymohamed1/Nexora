@@ -127,3 +127,34 @@ test("second pass: ordinary names stay visible and numeric flags do not block id
     for (const ref of ["option:1", "option:2"]) assert.equal(normaliseTriggerRef(ref, { options, config }).ref, ref);
   }
 });
+
+test("third pass: judged item references are caught whatever the noun", () => {
+  const items = [{ id: "s_save" }, { id: "x_delete" }];
+  for (const [key, value] of [["wrong_causes", ["s_save"]], ["incorrect_responses", "s_save"], ["unsafe_parts", { s_save: true }]] as const) {
+    assert.equal(served({ fixes: items, [key]: value })[key], undefined, key);
+    assert.equal(normaliseTriggerRef("fixes:s_save", { fixes: items, [key]: value }).ref, "fixes:s_save", key);
+  }
+  for (const [key, value] of [["safe_components", ["s_save"]], ["winning_choice", "s_save"], ["root_cause", "s_save"],
+    ["rationale_choice", "s_save"], ["correct", "s_save and x_delete"], ["true_causes", [["s_save"]]]] as const) {
+    assert.equal(served({ fixes: items, [key]: value })[key], undefined, key);
+    refused("fixes:s_save", { fixes: items, [key]: value }, key);
+  }
+  for (const key of ["safe_component", "winning", "wrong_part"]) {
+    assert.equal(served({ fixes: [{ id: "f1", [key]: true }] }).fixes[0][key], undefined, key);
+  }
+  refused("fixes:f1", { fixes: [{ id: "f1", safe_component: true }, { id: "f2" }] });
+  refused("fixes:f1", { fixes: [{ id: "f1", wrong_part: false }, { id: "f2" }] });
+});
+
+test("third pass: item grading is hidden in any list; labels and switches are not", () => {
+  for (const key of ["points", "points_awarded", "score_value", "weighting"]) {
+    assert.equal(served({ config: { components: [{ id: "c1", [key]: 5 }] } }).config.components[0][key], undefined, key);
+  }
+  const legit = { items: [{ id: "a" }], default_selection: "a", safe_mode: true, hidden_files: ["secret.txt"],
+    false_label: "False", incorrect_password_message: "Wrong password" };
+  assert.deepEqual(served(legit), { stem_en: "q", ...legit });
+  for (const key of ["pass_flag", "is_safe_flag", "flag_valid"]) {
+    const payload = { options: [{ id: 1 }, { id: 2, correct: true }], config: { [key]: 1 } };
+    assert.equal(normaliseTriggerRef("option:1", payload).ref, "option:1", key);
+  }
+});
