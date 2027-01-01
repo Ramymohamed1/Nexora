@@ -324,9 +324,10 @@ test("legitimate display fields remain visible and do not turn a wrong trigger i
   const student = publicPayload(payload) as any;
   assert.equal(student.title, "Visible title");
   assert.equal(student.instructions_en, "Visible instructions");
-  assert.equal(student.hypotheses[0].order, 1);
-  assert.equal(student.hypotheses[0].score_display, "2/3");
-  assert.equal(student.hypotheses[0].title, "Visible item");
+  const h1 = student.hypotheses.find((h: any) => h.id === "h1");
+  assert.equal(h1.order, 1);
+  assert.equal(h1.score_display, "2/3");
+  assert.equal(h1.title, "Visible item");
   assert.equal(student.resolution, "1920 × 1080");
   assert.equal(student.not_hidden, true);
   assert.equal(normaliseTriggerRef("hypotheses:h1", payload).ref, "hypotheses:h1");
