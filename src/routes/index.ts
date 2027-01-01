@@ -9,6 +9,7 @@ import { subscriptionsRouter } from "./subscriptions";
 import { authRouter } from "./auth";
 import { parentLinkingRouter } from "./parentLinking";
 import { passwordResetRouter } from "./passwordReset";
+import { profileRouter } from "./profile";
 
 export const apiRouter = Router();
 
@@ -25,3 +26,4 @@ apiRouter.use("/privacy", privacyRouter);
 apiRouter.use("/auth", authRouter);
 apiRouter.use(parentLinkingRouter);
 apiRouter.use("/auth", passwordResetRouter);
+apiRouter.use(profileRouter);
