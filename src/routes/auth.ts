@@ -12,6 +12,8 @@ import { generateRefreshToken, hashRefreshToken, REFRESH_TTL_MS } from "../lib/r
 import { sendResponse } from "../lib/response";
 import { getValid, validate } from "../middlewares/validate";
 import { requireAuthAllowPending } from "../middlewares/authPending";
+import { rateLimit } from "../lib/rate-limit";
+
 export const authRouter = Router();
 
 const HOUR = 60 * 60 * 1000;
@@ -180,7 +182,8 @@ const dummyHash = hashPassword("dummy-password-for-timing");
 // POST /auth/login
 authRouter.post("/login", validate(loginSchemas), async (req, res) => {
   const { identifier, password } = getValid(req, loginSchemas).body;
-
+  // 10 محاولات كل ربع ساعة لنفس اليوزر من نفس الجهاز
+  await rateLimit(`login:${req.ip}:${identifier}`, 10, 900);
   // الطالب بيدخل بـ username بس. ولي الأمر والأدمن بـ username أو email
   const user = await prisma.users.findFirst({
     where: identifier.includes("@")

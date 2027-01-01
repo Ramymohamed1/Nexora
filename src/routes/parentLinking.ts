@@ -11,6 +11,7 @@ import { idParam } from "../lib/schema";
 import { requireAuth } from "../middlewares/auth";
 import { requireAuthAllowPending } from "../middlewares/authPending";
 import { getValid, validate } from "../middlewares/validate";
+import { rateLimit } from "../lib/rate-limit";
 
 export const parentLinkingRouter = Router();
 
@@ -76,12 +77,9 @@ parentLinkingRouter.post("/student/link-codes/resend", requireAuthAllowPending, 
       details: [{ field: "parent_email", message: "Required" }],
     });
   }
-
-  const recent = await prisma.parent_link_code.count({
-    where: { student_id: student.id, created_at: { gte: new Date(now - HOUR) } },
-  });
-  if (recent >= RESEND_LIMIT) throw createAppError("RATE_LIMITED");
-
+  // 5 طلبات لكل طالب في الساعة (Redis)
+  await rateLimit(`resend:${student.id}`, RESEND_LIMIT, 3600);
+ 
   // حد أقصى ولي أمرين، ومنع تكرار نفس ولي الأمر
   const live = await prisma.parent_student_link.findMany({
     where: { student_id: student.id, status: { in: ["pending", "active"] } },
