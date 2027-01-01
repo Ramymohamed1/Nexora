@@ -30,7 +30,8 @@ function tooManyRequests(key: string): boolean {
   requestLog.set(key, recent);
   return false;
 }
-
+// عداد محاولات لكل username، موجود أو لأ
+const failures = new Map<string, number>();
 const username = z.string().trim().toLowerCase().min(1).max(50);
 const code = z.string().trim().min(1).max(32);
 
@@ -56,7 +57,12 @@ async function resetDestination(user: { id: number; role: string; email: string 
 }
 
 // بيتأكد من الكود (من غير ما يستهلكه). نفس الرد لو الـ username غلط أو الكود غلط.
-async function checkCode(name: string, plainCode: string) {
+async function checkCode(name: string, plainCode: string) { 
+     const tries = failures.get(name) ?? 0;
+  if (tries >= MAX_ATTEMPTS) throw createAppError("CODE_ATTEMPTS_EXCEEDED");
+  if (failures.size > 10000) failures.clear();
+  failures.set(name, tries + 1); // بنحسب المحاولة قبل أي await
+ 
   const user = await prisma.users.findFirst({
     where: { username: { equals: name, mode: "insensitive" } },
     select: { id: true },
@@ -77,6 +83,7 @@ async function checkCode(name: string, plainCode: string) {
     });
     throw createAppError("CODE_INVALID");
   }
+    failures.set(name, (failures.get(name) ?? 1) - 1); // الكود صح، مانحسبهاش
   if (token.expires_at.getTime() <= Date.now()) throw createAppError("CODE_EXPIRED");
   return { userId: user.id, tokenId: token.id };
 }
@@ -86,6 +93,7 @@ const requestSchemas = { body: z.strictObject({ username }) };
 passwordResetRouter.post("/password-reset/request", validate(requestSchemas), async (req, res) => {
   const { username: name } = getValid(req, requestSchemas).body;
   if (tooManyRequests(name)) throw createAppError("RATE_LIMITED");
+    failures.delete(name); // طلب كود جديد بيصفّر المحاولات
 
   const user = await prisma.users.findFirst({
     where: { username: { equals: name, mode: "insensitive" } },
