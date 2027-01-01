@@ -11,6 +11,7 @@ const envSchema = z.object({
     .default("")
     .transform((v) => v.split(",").map((s) => s.trim()).filter(Boolean)),
   DATABASE_URL: z.string().min(1),
+    REDIS_URL: z.string().default("redis://localhost:6379"),
   // Access tokens (stateless JWT, HS256). Claims: sub = users.id, role, scope ('full' | 'link_only').
   JWT_ACCESS_SECRET: z.string().min(16),
   // Lesson pictures/videos: lesson_media.url is relative to MEDIA_BASE_URL. Local /media folder now, cloud bucket later.

@@ -5,6 +5,7 @@ import { createAppError } from "../lib/errors";
 import { generateLinkCode, hashLinkCode } from "../lib/link-code";
 import { hashPassword, isPasswordTooLong } from "../lib/password";
 import { prisma } from "../lib/prisma";
+import { rateLimit } from "../lib/rate-limit";
 import { sendResetCode } from "../lib/reset-code-sender";
 import { sendResponse } from "../lib/response";
 import { getValid, validate } from "../middlewares/validate";
@@ -14,24 +15,10 @@ export const passwordResetRouter = Router();
 const MINUTE = 60 * 1000;
 const CODE_TTL_MS = 60 * MINUTE; // الكود صالح ساعة
 const MAX_ATTEMPTS = 5;
-const REQUESTS_PER_HOUR = 5;
 
-// حد مؤقت في الذاكرة لكل username (موجود أو لأ، عشان مانكشفش مين موجود). الحد الحقيقي في AUTH-B.
-const requestLog = new Map<string, number[]>();
-function tooManyRequests(key: string): boolean {
-  const now = Date.now();
-  if (requestLog.size > 10000) requestLog.clear();
-  const recent = (requestLog.get(key) ?? []).filter((t) => now - t < 60 * MINUTE);
-  if (recent.length >= REQUESTS_PER_HOUR) {
-    requestLog.set(key, recent);
-    return true;
-  }
-  recent.push(now);
-  requestLog.set(key, recent);
-  return false;
-}
 // عداد محاولات لكل username، موجود أو لأ
 const failures = new Map<string, number>();
+
 const username = z.string().trim().toLowerCase().min(1).max(50);
 const code = z.string().trim().min(1).max(32);
 
@@ -57,12 +44,12 @@ async function resetDestination(user: { id: number; role: string; email: string 
 }
 
 // بيتأكد من الكود (من غير ما يستهلكه). نفس الرد لو الـ username غلط أو الكود غلط.
-async function checkCode(name: string, plainCode: string) { 
-     const tries = failures.get(name) ?? 0;
+async function checkCode(name: string, plainCode: string) {
+  const tries = failures.get(name) ?? 0;
   if (tries >= MAX_ATTEMPTS) throw createAppError("CODE_ATTEMPTS_EXCEEDED");
   if (failures.size > 10000) failures.clear();
   failures.set(name, tries + 1); // بنحسب المحاولة قبل أي await
- 
+
   const user = await prisma.users.findFirst({
     where: { username: { equals: name, mode: "insensitive" } },
     select: { id: true },
@@ -83,7 +70,7 @@ async function checkCode(name: string, plainCode: string) {
     });
     throw createAppError("CODE_INVALID");
   }
-    failures.set(name, (failures.get(name) ?? 1) - 1); // الكود صح، مانحسبهاش
+  failures.set(name, (failures.get(name) ?? 1) - 1); // الكود صح، مانحسبهاش
   if (token.expires_at.getTime() <= Date.now()) throw createAppError("CODE_EXPIRED");
   return { userId: user.id, tokenId: token.id };
 }
@@ -92,8 +79,8 @@ async function checkCode(name: string, plainCode: string) {
 const requestSchemas = { body: z.strictObject({ username }) };
 passwordResetRouter.post("/password-reset/request", validate(requestSchemas), async (req, res) => {
   const { username: name } = getValid(req, requestSchemas).body;
-  if (tooManyRequests(name)) throw createAppError("RATE_LIMITED");
-    failures.delete(name); // طلب كود جديد بيصفّر المحاولات
+  await rateLimit(`pwreset:${name}`, 5, 3600);
+  failures.delete(name); // طلب كود جديد بيصفّر المحاولات
 
   const user = await prisma.users.findFirst({
     where: { username: { equals: name, mode: "insensitive" } },
