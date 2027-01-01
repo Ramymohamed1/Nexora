@@ -98,3 +98,32 @@ test("oversized keys fail closed and long identifiers do not stall the server", 
   assert.ok(publicPayload({ stem_en: "q", note: "{" + "a".repeat(60_000) }));
   assert.ok(Date.now() - started < 4000, "identifier scan must be linear");
 });
+
+test("second pass: compounds, inverse, fault, flag-value and grading variants", () => {
+  for (const key of ["maincorrectoption", "hardwaresolution", "codegrading", "correctingredients", "option_incorrect",
+    "incorrect_actions", "incorrect_steps", "wrong_steps", "wrong_hypotheses", "false_options", "false_statements",
+    "hidden_fault_component", "hidden_fault_hypothesis", "planted_fault_component", "hidden_component", "planted_error",
+    "safe_actions", "safe_options", "safeChoice", "true_options", "true_statements", "valid_actions", "rightstep"]) {
+    assert.equal(served({ [key]: ["f1"] })[key], undefined, key);
+  }
+  for (const key of ["maincorrectoption", "hardwaresolution", "codegrading", "correctingredients", "hidden_fault_component",
+    "planted_error", "safe_actions", "true_statements", "rightstep", "rationale_option_ids"]) {
+    refused("fixes:f1", { fixes, [key]: ["f1"] }, key);
+  }
+  for (const value of ["f1 f2", "f1/f2", [["f1"]]]) refused("fixes:f1", { fixes, correct: value }, JSON.stringify(value));
+  refused("fixes:f1", { fixes, rationales: "f1" });
+  refused("option:2", { options: [{ id: 1 }, { id: 2 }], true_answer: 2 });
+  for (const key of ["grade", "weight", "point", "mark", "credit", "scores"]) {
+    assert.equal(served({ options: [{ id: "a", [key]: 0 }] }).options[0][key], undefined, key);
+  }
+});
+
+test("second pass: ordinary names stay visible and numeric flags do not block ids", () => {
+  const legit = { safe_mode: 1, hidden_files: 1, hidden_partition: 1, true_value: 1, valid_ip_range: 1, screen_resolution: 1,
+    resolution_options: 1, corrective_actions: 1, incorrect_password_message: "x" };
+  assert.deepEqual(served(legit), { stem_en: "q", ...legit });
+  const options = [{ id: 1 }, { id: 2 }, { id: 3, correct: true }];
+  for (const config of [{ safe: 1 }, { pass: 2 }]) {
+    for (const ref of ["option:1", "option:2"]) assert.equal(normaliseTriggerRef(ref, { options, config }).ref, ref);
+  }
+});
