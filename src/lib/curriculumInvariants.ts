@@ -26,13 +26,18 @@ const hasMeaningfulContent = (value: unknown): boolean => {
   return meaningful;
 };
 
+const hasText = (value: unknown): boolean => typeof value === "string" && value.trim().length > 0;
+/** content_ar / content_en are prose, never JSON: '["Delete"] removes a file' is content. */
+const lessonHasContent = (lesson: { content_json?: unknown; content_ar?: unknown; content_en?: unknown } | null | undefined): boolean =>
+  hasText(lesson?.content_ar) || hasText(lesson?.content_en) || hasMeaningfulContent(lesson?.content_json);
+
 const PAGE_SIZE = 1000; /* A fixed take would silently drop rows past the cap, so a broken activity (or the only valid lesson) beyond it would never be judged. Page through every row instead; the cap bounds each query, not the check. */ async function findAllPages<T>(fetchPage: (skip: number, take: number) => Promise<T[]>): Promise<T[]> { const rows: T[] = []; for (let skip = 0; ; skip += PAGE_SIZE) { const page = await fetchPage(skip, PAGE_SIZE); rows.push(...page); if (page.length < PAGE_SIZE) return rows; } } async function countValidPages<T>(fetchPage: (skip: number, take: number) => Promise<T[]>, isValid: (row: T) => boolean): Promise<number> { for (let skip = 0; ; skip += PAGE_SIZE) { const page = await fetchPage(skip, PAGE_SIZE); const count = page.filter(isValid).length; if (count > 0 || page.length < PAGE_SIZE) return count; } } export async function lessonPublishProblems(db: CurriculumDb, lessonId: number) {
   const [lesson, activities] = await Promise.all([
     db.lesson.findUnique({ where: { id: lessonId }, select: { content_json: true, content_ar: true, content_en: true } }),
     findAllPages((skip, take) => db.activities.findMany({ where: { lesson_id: lessonId, is_published: true }, select: { type: true, question_set: true, simulation_template: true, payload_json: true }, orderBy: { id: "asc" }, skip, take })),
   ]);
   const problems: { field: string; message: string }[] = [];
-  if (!hasMeaningfulContent(lesson?.content_json) && !hasMeaningfulContent(lesson?.content_ar) && !hasMeaningfulContent(lesson?.content_en))
+  if (!lessonHasContent(lesson))
     problems.push({ field: "content", message: "the lesson has no content" });
   const quiz = activities.filter((a) => a.question_set === "quiz");
   const practical = activities.filter((a) => a.question_set === "activity" && PRACTICAL_TYPES.has(a.type));
@@ -55,7 +60,7 @@ export async function lessonViolations(db: CurriculumDb, lessonId: number | null
   const lesson = await db.lesson.findUnique({ where: { id: lessonId }, select: { is_published: true, content_json: true, content_ar: true, content_en: true } });
   if (!lesson?.is_published) return keys;
   const activities = await findAllPages((skip, take) => db.activities.findMany({ where: { lesson_id: lessonId, is_published: true }, select: { id: true, type: true, question_set: true, simulation_template: true, payload_json: true }, orderBy: { id: "asc" }, skip, take }));
-  if (!hasMeaningfulContent(lesson.content_json) && !hasMeaningfulContent(lesson.content_ar) && !hasMeaningfulContent(lesson.content_en))
+  if (!lessonHasContent(lesson))
     keys.add("content");
   if (!activities.some((a) => a.question_set === "quiz" && isAnswerable(a))) keys.add("quiz");
   if (!activities.some((a) => a.question_set === "activity" && PRACTICAL_TYPES.has(a.type) && isAnswerable(a))) keys.add("practical");
@@ -81,7 +86,7 @@ export async function skillProblems(db: CurriculumDb, skillId: number) {
   const [skill, prerequisites, publishedLessons, publishedActivities] = await Promise.all([
     db.skills.findUnique({ where: { id: skillId }, select: { code: true, is_published: true } }),
     db.skill_prerequisite.findMany({ where: { skill_id: skillId }, select: { requirement_type: true, prerequisite_skill_id: true } }),
-    countValidPages((skip, take) => db.lesson_skill.findMany({ where: { skill_id: skillId, lesson: { is_published: true } }, select: { lesson: { select: { content_json: true, content_ar: true, content_en: true } } }, orderBy: { lesson_id: "asc" }, skip, take }), (r) => hasMeaningfulContent(r.lesson)),
+    countValidPages((skip, take) => db.lesson_skill.findMany({ where: { skill_id: skillId, lesson: { is_published: true } }, select: { lesson: { select: { content_json: true, content_ar: true, content_en: true } } }, orderBy: { lesson_id: "asc" }, skip, take }), (r) => lessonHasContent(r.lesson)),
     countValidPages((skip, take) => db.activities.findMany({ select: { type: true, question_set: true, simulation_template: true, payload_json: true }, orderBy: { id: "asc" }, skip, take, where: { skill_id: skillId, is_published: true, OR: [{ lesson_id: null }, { lesson: { is_published: true } }] } }), isAnswerable),]);
   if (!skill) throw createAppError("NOT_FOUND", "Skill not found");
   const rows = await db.skills.findMany({

@@ -10,15 +10,18 @@ import {
   embeddedAnswerId,
   isAnswerFlagName,
   isAnswerKeyName,
+  isFaultReferenceName,
   isSafePayloadStructure,
 } from "./activityPayload";
 
 // These are semantic value sets, not a second answer-name matcher.
 const REFERENCE_KEYS = new Set(ANSWER_REFERENCE_KEYS.map(compactKey));
-const TRUE_VALUES = new Set(["true", "correct", "1", "yes", "on", "hidden"]);
+const TRUE_VALUES = new Set(["true", "correct", "1", "yes", "on", "hidden", "y", "t"]);
+// String values that switch a flag on or off; any other id-like string names an item.
+const FLAG_WORDS = new Set(["true", "false", "yes", "no", "on", "off", "correct", "hidden", "wrong", "incorrect", "none", "null"]);
 const MAX_PAYLOAD_DEPTH = 32;
 // Explanatory prose mentions words like "a"; it names ids only when the whole value is an id list.
-const PROSE_KEY = /^(?:rationales?|briefs?|successcriteria)(?:en|ar)?$/;
+const PROSE_KEY = /rationale|explanation|feedback|^(?:briefs?|successcriteria)(?:en|ar)?$/;
 const ID_LIST = /^\s*[\w-]+(?:\s*[,;|>]\s*[\w-]+)*\s*$/;
 // Members of these sections are questions, not answer choices.
 const QUESTION_SECTIONS = new Set(["check_questions", "follow_up_questions"]);
@@ -46,6 +49,8 @@ function isTruthyAnswerFlag(value: unknown): boolean {
 /** True when an item is marked right/hidden, however the flag is spelled. */
 function isMarkedCorrect(item: object): boolean {
   return Object.entries(item).some(([key, value]) => {
+    // incorrect:false / wrong:false mark the right item.
+    if (value === false && /^(?:is)?(?:incorrect|wrong|notcorrect|notright)$/.test(compactKey(key))) return true;
     if (!isAnswerKeyName(key)) return false;
     // Boolean/numeric markers are unambiguous even inside an answer container;
     // truthy strings are accepted only for explicit flag names (e.g. hidden="yes").
@@ -178,6 +183,31 @@ function collectAnswerReferences(value: unknown, ids: Set<string>): void {
   }
 }
 
+/** correct:"b", hidden:["f1"] or safe:{f1:true} name items instead of flagging their holder. */
+function collectFlagIds(value: unknown, onItem: boolean, ids: Set<string>): void {
+  const isSwitch = (v: unknown) => onItem && (v === 0 || v === 1 || v === "0" || v === "1");
+  if (isSwitch(value)) return;
+  if (typeof value === "string") {
+    if (!FLAG_WORDS.has(value.trim().toLowerCase()) && ID_LIST.test(value)) collectAnswerIds(value, ids);
+  } else if (typeof value === "number") {
+    addId(ids, value);
+  } else if (Array.isArray(value)) {
+    for (const child of value) {
+      if (typeof child === "string" || typeof child === "number") addId(ids, child);
+      else if (child && typeof child === "object" && "id" in child) addId(ids, (child as { id: unknown }).id);
+    }
+  } else if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    if ("id" in record) addId(ids, record.id);
+    else for (const [key, on] of Object.entries(record)) {
+      if (on === false || on === 0 || on === null) continue;
+      ids.add(key);
+      if (typeof on === "object" || (typeof on === "string" && !FLAG_WORDS.has(on.trim().toLowerCase()) && ID_LIST.test(on)))
+        collectAnswerReferences(on, ids);
+    }
+  }
+}
+
 function collectRequiredLinks(value: unknown, ids: Set<string>): void {
   for (const link of Array.isArray(value) ? value : []) {
     const id = (link as { id?: unknown } | null)?.id;
@@ -198,7 +228,11 @@ function correctAnswerIds(payload: unknown): Set<string> {
       if (embeddedId !== undefined) ids.add(embeddedId);
       const prose = PROSE_KEY.test(compact) && typeof value === "string" && !ID_LIST.test(value);
       if (isAnswerKeyName(key) && !isAnswerFlagName(key) && compact !== "requiredlinks" && !prose) collectAnswerIds(value, ids);
-      if (REFERENCE_KEYS.has(compact)) collectAnswerReferences(value, ids);
+      if (REFERENCE_KEYS.has(compact) || isFaultReferenceName(key)) collectAnswerReferences(value, ids);
+      if (isAnswerKeyName(key) && isAnswerFlagName(key)) collectFlagIds(value, "id" in item, ids);
+      // Explicit rationale id lists name the right justification.
+      const idList = Array.isArray(value) && value.every((v) => typeof v === "string" && ID_LIST.test(v));
+      if (/^rationales?ids?$/.test(compact) || (compact === "rationales" && idList)) collectAnswerIds(value, ids);
       if (compact === "requiredlinks") collectRequiredLinks(value, ids);
     }
   });

@@ -78,6 +78,14 @@ const ANSWER_FLAG_MARKERS = [...new Set([...ANSWER_FLAG_COMPACT, ...flagNameAlia
 const NEGATIVE_ANSWER_PREFIXES = ["notcorrect", "isnotcorrect", "notright", "isnotright", "nothidden", "isnothidden"];
 const NON_REFERENCE_ANSWER_NAMES = new Set(["answerimage", "answerimages", "answertotalegp"]);
 
+// Inverse markers give the answer away by elimination: hidden from students, never "correct".
+const NEGATIVE_MARKER = /^(?:(?:is|flag|isflag)?(?:incorrect|notcorrect|isnotcorrect|notright|isnotright|wrong|distractor)(?:s|es)?(?:opt|option|choice|fix|item|answer|id)?(?:s|es)?(?:ids?)?(?:flag)?\d*|isfalse)$/;
+// Separator-less compounds ("correctindex", "acceptedanswers") carry the stems the token rule
+// matches. The exclusions keep ordinary words (correction, resolution, unexpected, upgrading).
+const ANSWER_STEM = /(?<!in|auto)correct(?!ion|ive|ing)|answer|(?<!re)solution|(?<!un)expected|rubric|(?<!up|down|de)grading/;
+const ANSWER_COMPOUND = /^(?:is)?(?:right|accepted|best|valid(?=option|choice|fix|order))(?:order|option|choice|fix|id|index|value|sequence|pair|match|matches|response)(?:s|es)?(?:ids?)?$/;
+const ALIAS_FLAGS = new Set(["accepted", "acceptedids", "isaccepted", "isbest", "isoptimal", "isplanted", "isfaulty"]);
+
 /** Spelling-insensitive key; Unicode format/separator characters are removed as well. */
 export const compactKey = (k: string): string => k.normalize("NFKC").toLowerCase().replace(/[^a-z0-9]/g, "");
 
@@ -93,6 +101,10 @@ const HIDDEN_COMPACT = new Set([
 const TOP_LEVEL_COMPACT = new Set([...TOP_LEVEL_HIDDEN].map(compactKey));
 
 const normalizedName = (name: string): string => name.normalize("NFKC").replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g, "");
+
+/** Plural and "_id" spellings of the planted-fault references. */
+export const isFaultReferenceName = (name: string): boolean =>
+  /^(?:is)?(?:hidden|planted)(?:fault|problem)s?(?:ids?)?$/.test(compactKey(name));
 
 /** Return a digit-bearing adjacent identifier encoded next to a known answer marker. */
 function embeddedIdForMarkers(name: string, markers: readonly string[]): string | undefined {
@@ -139,7 +151,7 @@ function embeddedIdForMarkers(name: string, markers: readonly string[]): string 
           if (id && /\d/.test(id)) return id;
         }
         // Also recognise compact marker+identifier spellings such as answerkeysopt1.
-        if (suffix && /[a-z]*\d+[a-z0-9]*$/.test(suffix)) return suffix;
+        if (suffix && /\d/.test(suffix)) return suffix;
         if (offset > 0) {
           const id = adjacentToken(positions[offset] - 1, -1);
           if (id && /\d/.test(id)) return id;
@@ -155,6 +167,7 @@ function embeddedIdForMarkers(name: string, markers: readonly string[]): string 
 export function isAnswerFlagName(name: string): boolean {
   const compact = compactKey(name);
   if (NEGATIVE_ANSWER_PREFIXES.some((prefix) => compact === prefix || compact.startsWith(`${prefix}opt`) || compact.startsWith(`${prefix}item`))) return false;
+  if (ALIAS_FLAGS.has(compact) || isFaultReferenceName(name)) return true;
   return ANSWER_FLAG_COMPACT.has(compact) || embeddedIdForMarkers(name, ANSWER_FLAG_MARKERS) !== undefined;
 }
 
@@ -176,6 +189,8 @@ export function isAnswerKeyName(name: string): boolean {
   const compact = compactKey(name);
   if (NEGATIVE_ANSWER_PREFIXES.some((prefix) => compact === prefix || compact.startsWith(`${prefix}opt`) || compact.startsWith(`${prefix}item`))) return false;
   if (isNonReferenceAnswerName(compact)) return false;
+  if (ALIAS_FLAGS.has(compact) || isFaultReferenceName(name) || ANSWER_COMPOUND.test(compact)) return true;
+  if (!NEGATIVE_MARKER.test(compact) && ANSWER_STEM.test(compact)) return true;
   if (ANSWER_NAME_COMPACT.has(compact) || ANSWER_NAME_ALIASES.has(compact) || embeddedAnswerId(name) !== undefined) return true;
   const tokens = normalizedName(name)
     .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
@@ -186,12 +201,13 @@ export function isAnswerKeyName(name: string): boolean {
   return tokens.some((token) => ["answer", "answers", "correct", "right", "solution", "solutions", "expected", "grading", "rubric", "rubrics", "brief", "briefs"].includes(token));
 }
 
-// Separator-less language spellings (rationaleen, explanationar) have no token boundary.
-const EXPLAINER_KEY = /^(?:rationales?|explanations?)(?:en|ar)?$/;
+// Separator-less spellings (rationaleids, correctfeedback) have no token boundary.
+const EXPLAINER_STEM = /rationale|explanation|feedback|misconception/;
 
 function isHiddenKey(k: string): boolean {
   const compact = compactKey(k);
-  if (isAnswerKeyName(k) || HIDDEN_COMPACT.has(compact) || EXPLAINER_KEY.test(compact)) return true;
+  if (isAnswerKeyName(k) || HIDDEN_COMPACT.has(compact) || EXPLAINER_STEM.test(compact)) return true;
+  if (NEGATIVE_MARKER.test(compact) || /^answerimages?\d*$/.test(compact)) return true;
   const tokens = normalizedName(k)
     .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
     .toLowerCase()
@@ -201,6 +217,8 @@ function isHiddenKey(k: string): boolean {
 }
 
 const MAX_PAYLOAD_DEPTH = 32;
+// Key matching is super-linear in the key length; no real key comes near this.
+const MAX_KEY_LENGTH = 128;
 
 /**
  * An unparseable string is broken JSON (fail closed) only when it has JSON structure.
@@ -212,9 +230,9 @@ function looksLikeBrokenJson(trimmed: string): boolean {
   if (/^(?:\{\s*["'\\]|\[\s*(?:["'{\\]|\[\s*["'{\[\]\d]))/.test(body)) return true;
   // A fragment that names a hidden key still fails closed, e.g. {answer: 'b'}.
   const keys = body.startsWith("{")
-    ? /([A-Za-z_][\w-]*)\\*["']?\s*[:=]/g
+    ? /(?<![\w-])([\w-]+)\\*["']?\s*[:=]/g
     : /["']([A-Za-z_][\w-]*)\\*["']\s*:/g;
-  return [...body.matchAll(keys)].some((match) => isHiddenKey(match[1]));
+  return [...body.matchAll(keys)].some((match) => match[1].length > MAX_KEY_LENGTH || isHiddenKey(match[1]));
 }
 
 /** Inspect object/array values and JSON-encoded fragments without recursion. */
@@ -245,6 +263,7 @@ export function isSafePayloadStructure(value: unknown): boolean {
     }
     if (Array.isArray(item) || (item && typeof item === "object")) {
       if (active.has(item as object)) return false;
+      if (!Array.isArray(item) && Object.keys(item as object).some((key) => key.length > MAX_KEY_LENGTH)) return false;
       active.add(item as object);
       stack.push({ value: item, depth: current.depth, exit: true });
       const children = Array.isArray(item) ? item : Object.values(item as Record<string, unknown>);
@@ -286,6 +305,9 @@ function strip(value: unknown, parentKey = "", seed = "", depth = 0): unknown {
       // tradeoff statements: "kind" (advantage / disadvantage) is the answer
       if (compactKey(k) === "kind" && compactKey(parentKey) === "statements") continue;
       if (compactKey(k) === "ok" && compactKey(parentKey) === "readings") continue;
+      // Per-choice marks say which choice is right. Non-numeric "points" (shapes) stay.
+      if (["score", "points", "marks"].includes(compactKey(k)) && (REORDERED_LISTS.has(compactKey(parentKey)) || ["actions", "steps"].includes(compactKey(parentKey)))
+        && (typeof v === "number" || typeof v === "boolean" || (typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v.trim())))) continue;
       out[k] = strip(v, k, seed, depth + 1);
     }
     return out;
@@ -330,8 +352,9 @@ export function publicPayload(payload: unknown): Record<string, unknown> | null 
   }
   const seed = JSON.stringify(top.id ?? top.stem_en ?? top.instructions_en ?? top.task_en ?? "");
   const out = strip(top, "", seed) as Record<string, unknown>;
-  for (const configKey of Object.keys(out).filter((k) => compactKey(k) === "config")) {
-    out[configKey] = reorder(out[configKey], seed);
+  // Lists are answer-ordered wherever they sit; only top-level options keep the authored order.
+  for (const key of Object.keys(out)) {
+    if (compactKey(key) !== "options") out[key] = reorder(out[key], seed, key);
   }
   return out;
 }
