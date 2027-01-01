@@ -79,11 +79,16 @@ const NEGATIVE_ANSWER_PREFIXES = ["notcorrect", "isnotcorrect", "notright", "isn
 const NON_REFERENCE_ANSWER_NAMES = new Set(["answerimage", "answerimages", "answertotalegp"]);
 
 // Inverse markers give the answer away by elimination: hidden from students, never "correct".
-const NEGATIVE_MARKER = /^(?:(?:is|flag|isflag)?(?:incorrect|notcorrect|isnotcorrect|notright|isnotright|wrong|distractor)(?:s|es)?(?:opt|option|choice|fix|item|answer|id)?(?:s|es)?(?:ids?)?(?:flag)?\d*|isfalse)$/;
-// Separator-less compounds ("correctindex", "acceptedanswers") carry the stems the token rule
-// matches. The exclusions keep ordinary words (correction, resolution, unexpected, upgrading).
-const ANSWER_STEM = /(?<!in|auto)correct(?!ion|ive|ing)|answer|(?<!re)solution|(?<!un)expected|rubric|(?<!up|down|de)grading/;
-const ANSWER_COMPOUND = /^(?:is)?(?:right|accepted|best|valid(?=option|choice|fix|order))(?:order|option|choice|fix|id|index|value|sequence|pair|match|matches|response)(?:s|es)?(?:ids?)?$/;
+const NOUN = "(?:opt|option|choice|fix|item|answer|id|action|step|hypothesis|hypothese|statement|label|check|justification)";
+const NEGATIVE_MARKER = new RegExp(
+  `^(?:(?:is|flag|isflag)?(?:incorrect|wrong|notcorrect|isnotcorrect|notright|isnotright)s?(?:${NOUN}(?:e?s)?)?(?:ids?)?(?:flag)?\\d*`
+  + `|${NOUN}(?:e?s)?(?:is)?(?:incorrect|wrong)|isfalse|false${NOUN}(?:e?s)?(?:ids?)?|(?:is)?distractors?(?:${NOUN}(?:e?s)?)?(?:ids?)?)$`);
+// Separator-less compounds ("correctindex", "hardwaresolution") carry the stems the token rule
+// matches. Only whole ordinary words are exempt, never part of a longer word.
+const ANSWER_STEM = /correct|answer|solution|expected|rubric|grading/;
+const ORDINARY_WORD = /^(?:(?:screen|display|image|video|dns|name|native)?resolutions?|(?:auto|error|spell)correct(?:ions?)?|correct(?:ions?|iveactions?|ive|ing)|incorrect|unexpected|upgrading|downgrading|degrading)$/;
+// The flag words joined to the thing they pick ("safe_actions", "trueOptions", "rightstep").
+const ANSWER_COMPOUND = /^(?:is)?(?:(?:right|accepted|best)(?:order|option|choice|fix|action|step|item|statement|id|index|value|sequence|pair|match|matche|response)|(?:safe|true|valid|passing)(?:order|option|choice|fix|action|step|item|statement))(?:s|es)?(?:ids?)?$/;
 const ALIAS_FLAGS = new Set(["accepted", "acceptedids", "isaccepted", "isbest", "isoptimal", "isplanted", "isfaulty"]);
 
 /** Spelling-insensitive key; Unicode format/separator characters are removed as well. */
@@ -102,9 +107,9 @@ const TOP_LEVEL_COMPACT = new Set([...TOP_LEVEL_HIDDEN].map(compactKey));
 
 const normalizedName = (name: string): string => name.normalize("NFKC").replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g, "");
 
-/** Plural and "_id" spellings of the planted-fault references. */
+/** Every spelling built on a planted or hidden fault ("hidden_fault_component", "planted_error"). */
 export const isFaultReferenceName = (name: string): boolean =>
-  /^(?:is)?(?:hidden|planted)(?:fault|problem)s?(?:ids?)?$/.test(compactKey(name));
+  /^(?:is)?(?:hidden|planted)(?:(?:fault|problem|error|issue|defect)|(?:component|part)s?(?:ids?)?$)/.test(compactKey(name));
 
 /** Return a digit-bearing adjacent identifier encoded next to a known answer marker. */
 function embeddedIdForMarkers(name: string, markers: readonly string[]): string | undefined {
@@ -190,14 +195,14 @@ export function isAnswerKeyName(name: string): boolean {
   if (NEGATIVE_ANSWER_PREFIXES.some((prefix) => compact === prefix || compact.startsWith(`${prefix}opt`) || compact.startsWith(`${prefix}item`))) return false;
   if (isNonReferenceAnswerName(compact)) return false;
   if (ALIAS_FLAGS.has(compact) || isFaultReferenceName(name) || ANSWER_COMPOUND.test(compact)) return true;
-  if (!NEGATIVE_MARKER.test(compact) && ANSWER_STEM.test(compact)) return true;
-  if (ANSWER_NAME_COMPACT.has(compact) || ANSWER_NAME_ALIASES.has(compact) || embeddedAnswerId(name) !== undefined) return true;
   const tokens = normalizedName(name)
     .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
     .replace(/([A-Z])([A-Z][a-z])/g, "$1_$2")
     .toLowerCase()
     .split(/[^a-z0-9]+/)
     .filter(Boolean);
+  if (!NEGATIVE_MARKER.test(compact) && ANSWER_STEM.test(tokens.filter((token) => !ORDINARY_WORD.test(token)).join(""))) return true;
+  if (ANSWER_NAME_COMPACT.has(compact) || ANSWER_NAME_ALIASES.has(compact) || embeddedAnswerId(name) !== undefined) return true;
   return tokens.some((token) => ["answer", "answers", "correct", "right", "solution", "solutions", "expected", "grading", "rubric", "rubrics", "brief", "briefs"].includes(token));
 }
 
@@ -306,7 +311,7 @@ function strip(value: unknown, parentKey = "", seed = "", depth = 0): unknown {
       if (compactKey(k) === "kind" && compactKey(parentKey) === "statements") continue;
       if (compactKey(k) === "ok" && compactKey(parentKey) === "readings") continue;
       // Per-choice marks say which choice is right. Non-numeric "points" (shapes) stay.
-      if (["score", "points", "marks"].includes(compactKey(k)) && (REORDERED_LISTS.has(compactKey(parentKey)) || ["actions", "steps"].includes(compactKey(parentKey)))
+      if (/^(?:scores?|points?|marks?|grades?|weight|credit)$/.test(compactKey(k)) && (REORDERED_LISTS.has(compactKey(parentKey)) || ["actions", "steps"].includes(compactKey(parentKey)))
         && (typeof v === "number" || typeof v === "boolean" || (typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v.trim())))) continue;
       out[k] = strip(v, k, seed, depth + 1);
     }

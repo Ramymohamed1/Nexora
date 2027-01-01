@@ -23,6 +23,8 @@ const MAX_PAYLOAD_DEPTH = 32;
 // Explanatory prose mentions words like "a"; it names ids only when the whole value is an id list.
 const PROSE_KEY = /rationale|explanation|feedback|^(?:briefs?|successcriteria)(?:en|ar)?$/;
 const ID_LIST = /^\s*[\w-]+(?:\s*[,;|>]\s*[\w-]+)*\s*$/;
+// "f1 f2" and "f1/f2" are orders too; prose ("SATA port") is not.
+const ID_SEQUENCE = /^\s*(?:[A-Za-z]{0,3}\d\w*|[A-Za-z])(?:[\s/+&]+(?:[A-Za-z]{0,3}\d\w*|[A-Za-z]))*\s*$/;
 // Members of these sections are questions, not answer choices.
 const QUESTION_SECTIONS = new Set(["check_questions", "follow_up_questions"]);
 
@@ -188,14 +190,11 @@ function collectFlagIds(value: unknown, onItem: boolean, ids: Set<string>): void
   const isSwitch = (v: unknown) => onItem && (v === 0 || v === 1 || v === "0" || v === "1");
   if (isSwitch(value)) return;
   if (typeof value === "string") {
-    if (!FLAG_WORDS.has(value.trim().toLowerCase()) && ID_LIST.test(value)) collectAnswerIds(value, ids);
+    if (!FLAG_WORDS.has(value.trim().toLowerCase()) && (ID_LIST.test(value) || ID_SEQUENCE.test(value))) collectAnswerIds(value, ids);
   } else if (typeof value === "number") {
     addId(ids, value);
   } else if (Array.isArray(value)) {
-    for (const child of value) {
-      if (typeof child === "string" || typeof child === "number") addId(ids, child);
-      else if (child && typeof child === "object" && "id" in child) addId(ids, (child as { id: unknown }).id);
-    }
+    collectAnswerReferences(value, ids);
   } else if (value && typeof value === "object") {
     const record = value as Record<string, unknown>;
     if ("id" in record) addId(ids, record.id);
@@ -229,10 +228,14 @@ function correctAnswerIds(payload: unknown): Set<string> {
       const prose = PROSE_KEY.test(compact) && typeof value === "string" && !ID_LIST.test(value);
       if (isAnswerKeyName(key) && !isAnswerFlagName(key) && compact !== "requiredlinks" && !prose) collectAnswerIds(value, ids);
       if (REFERENCE_KEYS.has(compact) || isFaultReferenceName(key)) collectAnswerReferences(value, ids);
-      if (isAnswerKeyName(key) && isAnswerFlagName(key)) collectFlagIds(value, "id" in item, ids);
+      // A number on "safe" or "pass" is a switch or a threshold, not an item id.
+      const threshold = /^(?:is)?(?:safe|valid|pass|passing|true)$/.test(compact)
+        && (typeof value === "number" || typeof value === "string") && /^\d+(\.\d+)?$/.test(String(value));
+      if (isAnswerKeyName(key) && isAnswerFlagName(key) && !threshold) collectFlagIds(value, "id" in item, ids);
       // Explicit rationale id lists name the right justification.
-      const idList = Array.isArray(value) && value.every((v) => typeof v === "string" && ID_LIST.test(v));
-      if (/^rationales?ids?$/.test(compact) || (compact === "rationales" && idList)) collectAnswerIds(value, ids);
+      const isId = (v: unknown) => typeof v === "string" && ID_LIST.test(v);
+      const idList = isId(value) || (Array.isArray(value) && value.every(isId));
+      if (/^rationales?(?:option|choice)?ids?$/.test(compact) || (compact === "rationales" && idList)) collectAnswerIds(value, ids);
       if (compact === "requiredlinks") collectRequiredLinks(value, ids);
     }
   });
