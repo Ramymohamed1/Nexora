@@ -158,3 +158,25 @@ test("third pass: item grading is hidden in any list; labels and switches are no
     assert.equal(normaliseTriggerRef("option:1", payload).ref, "option:1", key);
   }
 });
+
+test("fourth pass: wrapped references, negated verdicts and grading synonyms", () => {
+  const items = [{ id: "s_save" }, { id: "x_delete" }];
+  for (const value of ['["s_save"]', { ids: ["s_save"] }, [{ id: "s_save" }], { s_save: 1 }]) {
+    assert.equal(served({ fixes: items, safe_components: value }).safe_components, undefined, JSON.stringify(value));
+    refused("fixes:s_save", { fixes: items, safe_components: value }, JSON.stringify(value));
+  }
+  assert.equal(served({ fixes: items, wrong_causes: '["s_save"]' }).wrong_causes, undefined);
+  for (const key of ["not_safe", "not_valid", "no_fault", "not_faulty"]) {
+    const payload = { fixes: [{ id: "f1", [key]: true }, { id: "f2" }] };
+    assert.equal(normaliseTriggerRef("fixes:f1", payload).ref, "fixes:f1", key);
+    assert.equal(served(payload).fixes.find((f: any) => f.id === "f1")[key], undefined, key);
+  }
+  for (const key of ["validation_required", "justify", "safety_critical"]) {
+    const payload = { fixes: [{ id: "f1", [key]: true }, { id: "f2" }] };
+    assert.equal(served(payload).fixes.find((f: any) => f.id === "f1")[key], true, key);
+    assert.equal(normaliseTriggerRef("fixes:f1", payload).ref, "fixes:f1", key);
+  }
+  for (const key of ["penalty", "points_if_selected", "score_delta"]) {
+    assert.equal(served({ options: [{ id: "a", [key]: 5 }] }).options[0][key], undefined, key);
+  }
+});
