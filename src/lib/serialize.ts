@@ -9,6 +9,12 @@ export const skillSelect = {
   is_mvp: true, is_published: true,
 } as const;
 
+export interface PrerequisiteRef {
+  skill_id: number;
+  prerequisite_skill_id: number;
+  requirement_type: string;
+}
+
 export const prereqSelect = {
   skill_prerequisite_skill_prerequisite_skill_idToskills: {
     select: { skill_id: true, prerequisite_skill_id: true, requirement_type: true },
@@ -16,9 +22,25 @@ export const prereqSelect = {
   },
 } as const;
 
-export function withPrerequisites<T extends { skill_prerequisite_skill_prerequisite_skill_idToskills: unknown[] }>(row: T) {
+export function withPrerequisites<T extends { skill_prerequisite_skill_prerequisite_skill_idToskills: PrerequisiteRef[] }>(
+  row: T,
+): Omit<T, "skill_prerequisite_skill_prerequisite_skill_idToskills"> & { prerequisites: PrerequisiteRef[] } {
   const { skill_prerequisite_skill_prerequisite_skill_idToskills: prerequisites, ...rest } = row;
   return { ...rest, prerequisites };
+}
+
+export interface LessonSkillRef {
+  lesson_id: number;
+  skill_id: number;
+  role_in_lesson: string;
+  weight: unknown;
+}
+
+export interface SerializedLessonSkill {
+  lesson_id: number;
+  skill_id: number;
+  role_in_lesson: string;
+  weight: number | null;
 }
 
 export const lessonSelect = {
@@ -42,13 +64,19 @@ export const lessonDetailSelect = {
   },
 } as const;
 
-type LessonRow = { lesson_skill: { weight: unknown }[] } & Record<string, unknown>;
+
+type LessonMediaRow = {
+  url: string | null;
+  subtitles_url: string | null;
+} & Record<string, unknown>;
+
+type LessonRow = { lesson_skill: LessonSkillRef[]; lesson_media?: LessonMediaRow[] } & Record<string, unknown>;
 
 export function toLesson<T extends LessonRow>(row: T) {
   const { lesson_skill, lesson_media, ...rest } = row as T & { lesson_media?: { url: string | null; subtitles_url: string | null }[] };
   return {
     ...rest,
-    skills: lesson_skill.map((s) => ({ ...s, weight: num(s.weight) })),
+    skills: lesson_skill.map((s): SerializedLessonSkill => ({ ...s, weight: num(s.weight) })),
     ...(lesson_media
       ? {
           media: lesson_media

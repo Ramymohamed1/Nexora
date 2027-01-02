@@ -349,6 +349,8 @@ const schemas: Record<string, SchemaObj> = {
   // ---------- Curriculum ----------
   Domain: obj({ id: INT_ID, code: str({ maxLength: 50, example: 'HW' }), ...bilingReq('title'), order_index: int() }),
   Competency: obj({ id: INT_ID, domain_id: INT_ID, ...bilingReq('title'), order_index: int() }),
+  AdminDomain: obj({ id: INT_ID, code: str({ maxLength: 50 }), ...bilingReq('title'), order_index: int(), competency_count: int({ minimum: 0 }), lesson_count: int({ minimum: 0 }) }),
+  AdminCompetency: obj({ id: INT_ID, domain_id: INT_ID, ...bilingReq('title'), order_index: int(), skill_count: int({ minimum: 0 }) }),
   SkillPrerequisite: obj({
     skill_id: INT_ID,
     prerequisite_skill_id: INT_ID,
@@ -365,6 +367,10 @@ const schemas: Record<string, SchemaObj> = {
       difficulty_level: nullable(ref('SkillDifficulty')),
       is_mvp: bool(),
       is_published: bool(),
+      bkt_p_init: nullable(num({ minimum: 0, maximum: 1 })),
+      bkt_p_learn: nullable(num({ minimum: 0, maximum: 1 })),
+      bkt_p_guess: nullable(num({ minimum: 0, maximum: 1 })),
+      bkt_p_slip: nullable(num({ minimum: 0, maximum: 1 })),
       prerequisites: arr(ref('SkillPrerequisite')),
     },
     ['id', 'competency_id', 'code', 'title_ar', 'title_en', 'is_mvp', 'is_published']
@@ -388,6 +394,7 @@ const schemas: Record<string, SchemaObj> = {
       is_published: bool(),
       order_index: int(),
       skills: arr(ref('LessonSkillMapping')),
+      is_locked: bool({ description: 'Student lesson routes only: true when the lesson needs Premium and the caller does not have it.' }),
     },
     ['id', 'domain_id', 'unit', 'code', 'title_ar', 'title_en', 'is_premium', 'is_published', 'order_index']
   ),
@@ -427,6 +434,42 @@ const schemas: Record<string, SchemaObj> = {
     ['id', 'lesson_id', 'skill_id', 'type', 'question_set', 'simulation_template', 'variant_number', 'difficulty', 'title_ar', 'title_en', 'is_published', 'payload_json']
   ),
   Misconception: obj({ id: INT_ID, skill_id: INT_ID, code: str({ maxLength: 50 }), ...bilingReq('description') }),
+  MisconceptionMapping: obj({
+    id: INT_ID, skill_id: INT_ID, code: str({ maxLength: 50 }), ...bilingReq('description'),
+    trigger_ref: str({ maxLength: 100, description: 'Canonical prefixed trigger: option:<wrongOptionId>, action:<wrongActionId>, targets, or a known payload section such as verify:<id>' }),
+  }),
+  AdminActivity: obj(
+    {
+      ...activityProps('Full payload including the answer key (admin only).'),
+      hints: arr(ref('ActivityHint')),
+      misconceptions: arr(ref('MisconceptionMapping')),
+    },
+    ['id', 'lesson_id', 'skill_id', 'type', 'question_set', 'simulation_template', 'variant_number', 'difficulty', 'title_ar', 'title_en', 'is_published', 'payload_json', 'hints', 'misconceptions']
+  ),
+  LessonMedia: obj(
+    {
+      code: str(), media_type: str(), source: nullable(str()), video_role: nullable(str()),
+      placement: nullable(str()), language: nullable(str()), title: nullable(str()),
+      channel: nullable(str()), url: nullable(str()), subtitles_url: nullable(str()),
+      has_arabic_subtitles: bool(), duration_sec: nullable(int()), start_sec: nullable(int()),
+      end_sec: nullable(int()), alt_ar: nullable(str()), alt_en: nullable(str()), order_index: int(),
+    },
+    ['code', 'media_type', 'has_arabic_subtitles', 'order_index']
+  ),
+  AdminLessonDetail: obj(
+    {
+      id: INT_ID, domain_id: INT_ID, unit: str({ maxLength: 10 }), code: str({ maxLength: 20 }),
+      ...bilingReq('title'), ...bilingOpt('objectives'), ...bilingOpt('content'),
+      is_premium: bool(), is_published: bool(), order_index: int(),
+      skills: arr(ref('LessonSkillMapping')),
+      content_json: nullable(ANY_OBJ),
+      media: arr(ref('LessonMedia')),
+      activity_counts: { type: 'object', additionalProperties: int({ minimum: 0 }) },
+      publish_problems: arr(obj({ field: str(), message: str() })),
+    },
+    ['id', 'domain_id', 'unit', 'code', 'title_ar', 'title_en', 'is_premium', 'is_published', 'order_index', 'skills', 'activity_counts', 'publish_problems'],
+    'Admin lesson detail. content_json and media are read-only here: authoring them through this API is rejected with 400.'
+  ),
 
   // ---------- Diagnostic / attempts / mastery ----------
   DiagnosticSession: obj({
@@ -571,8 +614,8 @@ const schemas: Record<string, SchemaObj> = {
       code: str({ maxLength: 20 }),
       ...bilingReq('title'),
       ...bilingOpt('description'),
-      age_band: ref('SkillAgeBand'),
-      difficulty_level: ref('SkillDifficulty'),
+      age_band: nullable(ref('SkillAgeBand')),
+      difficulty_level: nullable(ref('SkillDifficulty')),
       bkt_p_init: num({ minimum: 0, maximum: 1 }),
       bkt_p_learn: num({ minimum: 0, maximum: 1 }),
       bkt_p_guess: num({ minimum: 0, maximum: 1 }),
@@ -598,7 +641,8 @@ const schemas: Record<string, SchemaObj> = {
       order_index: int(),
       skills: arr(obj({ skill_id: INT_ID, role_in_lesson: ref('LessonSkillRole'), weight: num({ minimum: 0, maximum: 1 }) })),
     },
-    ['domain_id', 'unit', 'code', 'title_ar', 'title_en']
+    ['domain_id', 'unit', 'code', 'title_ar', 'title_en'],
+    'Lesson content_json/media authoring is not supported: sending content_json, media, lesson_media, contentJson or lessonMedia is refused with 400, never silently dropped.'
   ),
   UpsertActivityRequest: obj(
     {
@@ -606,15 +650,15 @@ const schemas: Record<string, SchemaObj> = {
       skill_id: INT_ID,
       type: ref('ActivityType'),
       question_set: ref('QuestionSet'),
-      simulation_template: str({ maxLength: 10, description: 'Required when type = simulation' }),
+      simulation_template: nullable(str({ maxLength: 10, description: 'Required when type = simulation' })),
       variant_number: int({ minimum: 1 }),
-      difficulty: ref('ActivityDifficulty'),
+      difficulty: nullable(ref('ActivityDifficulty')),
       ...bilingOpt('title'),
       is_published: bool(),
       payload_json: ANY_OBJ,
     },
     ['skill_id', 'type', 'question_set'],
-    'lesson_id may be null only when question_set is diagnostic or challenge.'
+    'lesson_id may be null only when question_set is diagnostic or challenge. A quiz/diagnostic/challenge activity must use a gradable type.'
   ),
   UpsertHintsRequest: obj({
     hints: {
@@ -628,7 +672,7 @@ const schemas: Record<string, SchemaObj> = {
     ['skill_id', 'code', 'description_ar', 'description_en']
   ),
   SetActivityMisconceptionsRequest: obj({
-    mappings: arr(obj({ misconception_id: INT_ID, trigger_ref: str({ maxLength: 100, description: 'Wrong option or action id' }) })),
+    mappings: arr(obj({ misconception_id: INT_ID, trigger_ref: str({ maxLength: 100, description: 'Wrong option/action id, bare or prefixed (option:/action:); normalised to the prefixed form, max 100 chars after normalisation' }) })),
   }),
   UpsertAchievementRequest: obj(
     { code: str({ maxLength: 50 }), ...bilingReq('title'), ...bilingOpt('description'), is_repeatable: bool() },
@@ -728,6 +772,25 @@ const operationId = (method: string, routePath: string): string => {
   return method + words.join('');
 };
 
+// Curriculum bodies refuse unknown fields; PATCH takes any non-empty subset of the create body.
+for (const name of ['Domain', 'Competency', 'Skill', 'Lesson', 'Activity', 'Misconception']) {
+  schemas[`Upsert${name}Request`].additionalProperties = false;
+  const { required: _required, ...partial } = schemas[`Upsert${name}Request`];
+  schemas[`Patch${name}Request`] = { ...partial, minProperties: 1 };
+}
+// The replace-list bodies are strict too, including each item of the list.
+for (const [name, list] of [
+  ['SetPrerequisitesRequest', 'prerequisites'],
+  ['UpsertHintsRequest', 'hints'],
+  ['SetActivityMisconceptionsRequest', 'mappings'],
+  ['UpsertLessonRequest', 'skills'],
+] as const) {
+  const schema = schemas[name] as { additionalProperties?: boolean; properties: Record<string, { items: SchemaObj }> };
+  schema.additionalProperties = false;
+  schema.properties[list].items.additionalProperties = false;
+}
+
+// ---------------------------------------------------------------------
 const add = (
   routePath: string,
   method: string,
@@ -1258,10 +1321,16 @@ add('/admin/users/{userId}', 'patch', ADM, 'Update a user\'s role or account sta
   resp: ok(ref('User')),
 });
 
+add('/admin/domains', 'get', ADM, 'List domains with competency/lesson counts', { roles: A, page: true, resp: okPage(ref('AdminDomain')) });
+add('/admin/competencies', 'get', ADM, 'List competencies with skill counts', { roles: A, params: [queryParam('domainId', INT_ID)], page: true, resp: okPage(ref('AdminCompetency')) });
+add('/admin/domains/{domainId}', 'get', ADM, 'Get a domain with counts', { roles: A, params: [pathParam('domainId')], resp: ok(ref('AdminDomain')) });
+add('/admin/competencies/{competencyId}', 'get', ADM, 'Get a competency with skill count', { roles: A, params: [pathParam('competencyId')], resp: ok(ref('AdminCompetency')) });
 add('/admin/domains', 'post', ADM, 'Create a domain', { roles: A, success: '201', body: ref('UpsertDomainRequest'), resp: ok(ref('Domain')), errors: { '409': 'Duplicate code' } });
-add('/admin/domains/{domainId}', 'patch', ADM, 'Update a domain', { roles: A, params: [pathParam('domainId')], body: ref('UpsertDomainRequest'), resp: ok(ref('Domain')) });
-add('/admin/competencies', 'post', ADM, 'Create a competency', { roles: A, success: '201', body: ref('UpsertCompetencyRequest'), resp: ok(ref('Competency')) });
-add('/admin/competencies/{competencyId}', 'patch', ADM, 'Update a competency', { roles: A, params: [pathParam('competencyId')], body: ref('UpsertCompetencyRequest'), resp: ok(ref('Competency')) });
+add('/admin/domains/{domainId}', 'patch', ADM, 'Update a domain', { roles: A, params: [pathParam('domainId')], body: ref('PatchDomainRequest'), resp: ok(ref('Domain')), errors: { '409': 'Duplicate code' } });
+add('/admin/competencies', 'post', ADM, 'Create a competency', { roles: A, success: '201', body: ref('UpsertCompetencyRequest'), resp: ok(ref('Competency')), errors: { '409': 'A conflicting write is in progress; retry' } });
+add('/admin/competencies/{competencyId}', 'patch', ADM, 'Update a competency', { roles: A, params: [pathParam('competencyId')], body: ref('PatchCompetencyRequest'), resp: ok(ref('Competency')), errors: { '409': 'A conflicting write is in progress; retry' } });
+add('/admin/domains/{domainId}', 'delete', ADM, 'Delete a domain', { roles: A, success: '204', params: [pathParam('domainId')], description: 'Fails with 409 while competencies, skills, lessons or awarded student achievements still belong to it.', errors: { '409': 'Domain is in use' } });
+add('/admin/competencies/{competencyId}', 'delete', ADM, 'Delete a competency', { roles: A, success: '204', params: [pathParam('competencyId')], description: 'Fails with 409 while skills still belong to it.', errors: { '409': 'Competency is in use' } });
 
 add('/admin/skills', 'get', ADM, 'List skills (including unpublished)', {
   roles: A,
@@ -1269,16 +1338,32 @@ add('/admin/skills', 'get', ADM, 'List skills (including unpublished)', {
   page: true,
   resp: okPage(ref('Skill')),
 });
-add('/admin/skills', 'post', ADM, 'Create a skill', { roles: A, success: '201', body: ref('UpsertSkillRequest'), resp: ok(ref('Skill')), errors: { '409': 'Duplicate code' } });
+add('/admin/skills', 'post', ADM, 'Create a skill', { roles: A, success: '201', body: ref('UpsertSkillRequest'), resp: ok(ref('Skill')), errors: { '409': 'Duplicate code', '422': 'A new skill cannot be created published' } });
 add('/admin/skills/{skillId}', 'get', ADM, 'Get a skill', { roles: A, params: [pathParam('skillId')], resp: ok(ref('Skill')) });
-add('/admin/skills/{skillId}', 'patch', ADM, 'Update a skill', { roles: A, params: [pathParam('skillId')], body: ref('UpsertSkillRequest'), resp: ok(ref('Skill')) });
+add('/admin/skills/graph', 'get', ADM, 'Every skill and prerequisite edge in one read, with layer order and any cycle found in the data', {
+  roles: A,
+  resp: ok(obj({
+    skills: arr(obj({
+      id: INT_ID,
+      code: { type: 'string' },
+      title_en: { type: 'string' },
+      title_ar: { type: 'string' },
+      is_published: { type: 'boolean' },
+      competency_id: INT_ID,
+    })),
+    edges: arr(obj({ skill_id: INT_ID, prerequisite_skill_id: INT_ID, requirement_type: { type: 'string' } })),
+    layers: arr(arr(INT_ID)),
+    cycle: { type: ['array', 'null'], items: INT_ID },
+  })),
+});
+add('/admin/skills/{skillId}', 'patch', ADM, 'Update a skill', { roles: A, params: [pathParam('skillId')], body: ref('PatchSkillRequest'), resp: ok(ref('Skill')), errors: { '409': 'Published skills require this skill, or duplicate code', '422': 'Skill is not publishable' } });
 add('/admin/skills/{skillId}', 'delete', ADM, 'Delete a skill', { roles: A, success: '204', params: [pathParam('skillId')], description: 'Fails with 409 when learner data references the skill; unpublish it instead.', errors: { '409': 'Skill is in use' } });
 add('/admin/skills/{skillId}/prerequisites', 'put', ADM, 'Replace skill prerequisites (cycle validated)', {
   roles: A,
   params: [pathParam('skillId')],
   body: ref('SetPrerequisitesRequest'),
   resp: ok(arr(ref('SkillPrerequisite'))),
-  errors: { '422': 'PREREQUISITE_CYCLE' },
+  errors: { '409': 'Change would strand a published skill', '422': 'PREREQUISITE_CYCLE' },
 });
 
 add('/admin/lessons', 'get', ADM, 'List lessons (including unpublished)', {
@@ -1287,40 +1372,40 @@ add('/admin/lessons', 'get', ADM, 'List lessons (including unpublished)', {
   page: true,
   resp: okPage(ref('Lesson')),
 });
-add('/admin/lessons', 'post', ADM, 'Create a lesson', { roles: A, success: '201', body: ref('UpsertLessonRequest'), resp: ok(ref('Lesson')), errors: { '409': 'Duplicate code' } });
-add('/admin/lessons/{lessonId}', 'get', ADM, 'Get a lesson', { roles: A, params: [pathParam('lessonId')], resp: ok(ref('Lesson')) });
-add('/admin/lessons/{lessonId}', 'patch', ADM, 'Update a lesson', { roles: A, params: [pathParam('lessonId')], body: ref('UpsertLessonRequest'), resp: ok(ref('Lesson')) });
-add('/admin/lessons/{lessonId}', 'delete', ADM, 'Delete a lesson', { roles: A, success: '204', params: [pathParam('lessonId')] });
+add('/admin/lessons', 'post', ADM, 'Create a lesson', { roles: A, success: '201', body: ref('UpsertLessonRequest'), resp: ok(ref('Lesson')), errors: { '409': 'Duplicate code', '422': 'LESSON_NOT_PUBLISHABLE: create unpublished first' } });
+add('/admin/lessons/{lessonId}', 'get', ADM, 'Get a lesson with content, media, activity counts and publish problems', { roles: A, params: [pathParam('lessonId')], resp: ok(ref('AdminLessonDetail')) });
+add('/admin/lessons/{lessonId}', 'patch', ADM, 'Update a lesson', { roles: A, params: [pathParam('lessonId')], body: ref('PatchLessonRequest'), resp: ok(ref('Lesson')), errors: { '409': 'Change would break the published lesson or strand a published skill, or duplicate code', '422': 'LESSON_NOT_PUBLISHABLE' } });
+add('/admin/lessons/{lessonId}', 'delete', ADM, 'Delete a lesson', { roles: A, success: '204', params: [pathParam('lessonId')], errors: { '409': 'Lesson is in use, deleting it would strand a published skill, or a conflicting write is in progress' } });
 add('/admin/lessons/{lessonId}/publish', 'post', ADM, 'Publish a lesson after validating content, quiz and practical activity', {
   roles: A,
   params: [pathParam('lessonId')],
   resp: ok(ref('Lesson')),
-  errors: { '422': 'LESSON_NOT_PUBLISHABLE (missing content, quiz or practical activity)' },
+  errors: { '409': 'Publishing would strand a published skill, or a conflicting write is in progress', '422': 'LESSON_NOT_PUBLISHABLE (missing content, quiz or practical activity)' },
 });
-add('/admin/lessons/{lessonId}/unpublish', 'post', ADM, 'Unpublish a lesson', { roles: A, params: [pathParam('lessonId')], resp: ok(ref('Lesson')) });
+add('/admin/lessons/{lessonId}/unpublish', 'post', ADM, 'Unpublish a lesson', { roles: A, params: [pathParam('lessonId')], resp: ok(ref('Lesson')), errors: { '409': 'Unpublishing would strand a published skill' } });
 
 add('/admin/activities', 'get', ADM, 'List activities (including unpublished, with answer key)', {
   roles: A,
-  params: [queryParam('lessonId', INT_ID), queryParam('skillId', INT_ID), queryParam('questionSet', ref('QuestionSet'))],
+  params: [queryParam('lessonId', INT_ID), queryParam('skillId', INT_ID), queryParam('questionSet', ref('QuestionSet')), queryParam('published', bool())],
   page: true,
   resp: okPage(ref('Activity')),
 });
-add('/admin/activities', 'post', ADM, 'Create an activity or practical task', { roles: A, success: '201', body: ref('UpsertActivityRequest'), resp: ok(ref('Activity')), errors: { '422': 'Violates activity rules (simulation_template, lesson_id)' } });
-add('/admin/activities/{activityId}', 'get', ADM, 'Get an activity', { roles: A, params: [pathParam('activityId')], resp: ok(ref('Activity')) });
-add('/admin/activities/{activityId}', 'patch', ADM, 'Update an activity', { roles: A, params: [pathParam('activityId')], body: ref('UpsertActivityRequest'), resp: ok(ref('Activity')) });
-add('/admin/activities/{activityId}', 'delete', ADM, 'Delete an activity', { roles: A, success: '204', params: [pathParam('activityId')] });
+add('/admin/activities', 'post', ADM, 'Create an activity or practical task', { roles: A, success: '201', body: ref('UpsertActivityRequest'), resp: ok(ref('AdminActivity')), errors: { '409': 'Change would break a published lesson or strand a published skill', '422': 'Violates activity rules (simulation_template, lesson_id, gradable quiz type, publishable payload)' } });
+add('/admin/activities/{activityId}', 'get', ADM, 'Get an activity with hints and misconception mappings', { roles: A, params: [pathParam('activityId')], resp: ok(ref('AdminActivity')) });
+add('/admin/activities/{activityId}', 'patch', ADM, 'Update an activity', { roles: A, params: [pathParam('activityId')], body: ref('PatchActivityRequest'), resp: ok(ref('AdminActivity')), errors: { '409': 'Change would break a published lesson, strand a published skill, or change an attempted activity', '422': 'Activity is not publishable' } });
+add('/admin/activities/{activityId}', 'delete', ADM, 'Delete an activity', { roles: A, success: '204', params: [pathParam('activityId')], errors: { '409': 'Activity is in use, deleting it would break a published lesson or strand a published skill, or a conflicting write is in progress' } });
 add('/admin/activities/{activityId}/hints', 'put', ADM, 'Replace the activity hints (max 3)', {
   roles: A,
   params: [pathParam('activityId')],
   body: ref('UpsertHintsRequest'),
   resp: ok(arr(ref('ActivityHint'))),
-  errors: { '422': 'Hints are not allowed for diagnostic, challenge or quiz activities' },
+  errors: { '409': 'A hint with student usage cannot be removed', '422': 'HINTS_NOT_ALLOWED: hints are not allowed for diagnostic, challenge or quiz activities' },
 });
 add('/admin/activities/{activityId}/misconceptions', 'put', ADM, 'Replace the misconception mappings of an activity', {
   roles: A,
   params: [pathParam('activityId')],
   body: ref('SetActivityMisconceptionsRequest'),
-  resp: ok(arr(ref('Misconception'))),
+  resp: ok(arr(ref('MisconceptionMapping'))), errors: { '409': 'A conflicting write is in progress; retry', '422': 'trigger_ref is invalid, is the correct answer, or is too long after normalisation' },
 });
 
 add('/admin/misconceptions', 'get', ADM, 'List misconceptions', {
@@ -1330,8 +1415,8 @@ add('/admin/misconceptions', 'get', ADM, 'List misconceptions', {
   resp: okPage(ref('Misconception')),
 });
 add('/admin/misconceptions', 'post', ADM, 'Create a misconception', { roles: A, success: '201', body: ref('UpsertMisconceptionRequest'), resp: ok(ref('Misconception')), errors: { '409': 'Duplicate code' } });
-add('/admin/misconceptions/{misconceptionId}', 'patch', ADM, 'Update a misconception', { roles: A, params: [pathParam('misconceptionId')], body: ref('UpsertMisconceptionRequest'), resp: ok(ref('Misconception')) });
-add('/admin/misconceptions/{misconceptionId}', 'delete', ADM, 'Delete a misconception', { roles: A, success: '204', params: [pathParam('misconceptionId')] });
+add('/admin/misconceptions/{misconceptionId}', 'patch', ADM, 'Update a misconception', { roles: A, params: [pathParam('misconceptionId')], body: ref('PatchMisconceptionRequest'), resp: ok(ref('Misconception')), errors: { '409': 'Misconception in use cannot move skill' } });
+add('/admin/misconceptions/{misconceptionId}', 'delete', ADM, 'Delete a misconception', { roles: A, success: '204', params: [pathParam('misconceptionId')], errors: { '409': 'Misconception is in use' } });
 
 add('/admin/achievements', 'post', ADM, 'Create an achievement', { roles: A, success: '201', body: ref('UpsertAchievementRequest'), resp: ok(ref('Achievement')), errors: { '409': 'Duplicate code' } });
 add('/admin/achievements/{achievementId}', 'patch', ADM, 'Update an achievement', { roles: A, params: [pathParam('achievementId')], body: ref('UpsertAchievementRequest'), resp: ok(ref('Achievement')) });

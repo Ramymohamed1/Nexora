@@ -913,6 +913,66 @@ components:
         - title_ar
         - title_en
         - order_index
+    AdminDomain:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        code:
+          type: string
+          maxLength: 50
+        title_ar:
+          type: string
+        title_en:
+          type: string
+        order_index:
+          type: integer
+        competency_count:
+          type: integer
+          minimum: 0
+        lesson_count:
+          type: integer
+          minimum: 0
+      required:
+        - id
+        - code
+        - title_ar
+        - title_en
+        - order_index
+        - competency_count
+        - lesson_count
+    AdminCompetency:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        domain_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        title_ar:
+          type: string
+        title_en:
+          type: string
+        order_index:
+          type: integer
+        skill_count:
+          type: integer
+          minimum: 0
+      required:
+        - id
+        - domain_id
+        - title_ar
+        - title_en
+        - order_index
+        - skill_count
     SkillPrerequisite:
       type: object
       properties:
@@ -973,6 +1033,30 @@ components:
           type: boolean
         is_published:
           type: boolean
+        bkt_p_init:
+          type:
+            - number
+            - 'null'
+          minimum: 0
+          maximum: 1
+        bkt_p_learn:
+          type:
+            - number
+            - 'null'
+          minimum: 0
+          maximum: 1
+        bkt_p_guess:
+          type:
+            - number
+            - 'null'
+          minimum: 0
+          maximum: 1
+        bkt_p_slip:
+          type:
+            - number
+            - 'null'
+          minimum: 0
+          maximum: 1
         prerequisites:
           type: array
           items:
@@ -1058,6 +1142,9 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/LessonSkillMapping'
+        is_locked:
+          type: boolean
+          description: 'Student lesson routes only: true when the lesson needs Premium and the caller does not have it.'
       required:
         - id
         - domain_id
@@ -1315,6 +1402,269 @@ components:
         - code
         - description_ar
         - description_en
+    MisconceptionMapping:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        skill_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        code:
+          type: string
+          maxLength: 50
+        description_ar:
+          type: string
+        description_en:
+          type: string
+        trigger_ref:
+          type: string
+          maxLength: 100
+          description: 'Canonical prefixed trigger: option:<wrongOptionId>, action:<wrongActionId>, targets, or a known payload section such as verify:<id>'
+      required:
+        - id
+        - skill_id
+        - code
+        - description_ar
+        - description_en
+        - trigger_ref
+    AdminActivity:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        lesson_id:
+          type:
+            - integer
+            - 'null'
+          format: int32
+          minimum: 1
+          example: 1
+        skill_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        type:
+          $ref: '#/components/schemas/ActivityType'
+        question_set:
+          $ref: '#/components/schemas/QuestionSet'
+        simulation_template:
+          type:
+            - string
+            - 'null'
+          maxLength: 10
+        variant_number:
+          type: integer
+          minimum: 1
+        difficulty:
+          anyOf:
+            - $ref: '#/components/schemas/ActivityDifficulty'
+            - type: 'null'
+        title_ar:
+          type:
+            - string
+            - 'null'
+        title_en:
+          type:
+            - string
+            - 'null'
+        is_published:
+          type: boolean
+        payload_json:
+          type:
+            - object
+            - 'null'
+          additionalProperties: true
+          description: Full payload including the answer key (admin only).
+        hints:
+          type: array
+          items:
+            $ref: '#/components/schemas/ActivityHint'
+        misconceptions:
+          type: array
+          items:
+            $ref: '#/components/schemas/MisconceptionMapping'
+      required:
+        - id
+        - lesson_id
+        - skill_id
+        - type
+        - question_set
+        - simulation_template
+        - variant_number
+        - difficulty
+        - title_ar
+        - title_en
+        - is_published
+        - payload_json
+        - hints
+        - misconceptions
+    LessonMedia:
+      type: object
+      properties:
+        code:
+          type: string
+        media_type:
+          type: string
+        source:
+          type:
+            - string
+            - 'null'
+        video_role:
+          type:
+            - string
+            - 'null'
+        placement:
+          type:
+            - string
+            - 'null'
+        language:
+          type:
+            - string
+            - 'null'
+        title:
+          type:
+            - string
+            - 'null'
+        channel:
+          type:
+            - string
+            - 'null'
+        url:
+          type:
+            - string
+            - 'null'
+        subtitles_url:
+          type:
+            - string
+            - 'null'
+        has_arabic_subtitles:
+          type: boolean
+        duration_sec:
+          type:
+            - integer
+            - 'null'
+        start_sec:
+          type:
+            - integer
+            - 'null'
+        end_sec:
+          type:
+            - integer
+            - 'null'
+        alt_ar:
+          type:
+            - string
+            - 'null'
+        alt_en:
+          type:
+            - string
+            - 'null'
+        order_index:
+          type: integer
+      required:
+        - code
+        - media_type
+        - has_arabic_subtitles
+        - order_index
+    AdminLessonDetail:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        domain_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        unit:
+          type: string
+          maxLength: 10
+        code:
+          type: string
+          maxLength: 20
+        title_ar:
+          type: string
+        title_en:
+          type: string
+        objectives_ar:
+          type:
+            - string
+            - 'null'
+        objectives_en:
+          type:
+            - string
+            - 'null'
+        content_ar:
+          type:
+            - string
+            - 'null'
+        content_en:
+          type:
+            - string
+            - 'null'
+        is_premium:
+          type: boolean
+        is_published:
+          type: boolean
+        order_index:
+          type: integer
+        skills:
+          type: array
+          items:
+            $ref: '#/components/schemas/LessonSkillMapping'
+        content_json:
+          type:
+            - object
+            - 'null'
+          additionalProperties: true
+        media:
+          type: array
+          items:
+            $ref: '#/components/schemas/LessonMedia'
+        activity_counts:
+          type: object
+          additionalProperties:
+            type: integer
+            minimum: 0
+        publish_problems:
+          type: array
+          items:
+            type: object
+            properties:
+              field:
+                type: string
+              message:
+                type: string
+            required:
+              - field
+              - message
+      required:
+        - id
+        - domain_id
+        - unit
+        - code
+        - title_ar
+        - title_en
+        - is_premium
+        - is_published
+        - order_index
+        - skills
+        - activity_counts
+        - publish_problems
+      description: 'Admin lesson detail. content_json and media are read-only here: authoring them through this API is rejected with 400.'
     DiagnosticSession:
       type: object
       properties:
@@ -1921,6 +2271,7 @@ components:
         - code
         - title_ar
         - title_en
+      additionalProperties: false
     UpsertCompetencyRequest:
       type: object
       properties:
@@ -1939,6 +2290,7 @@ components:
         - domain_id
         - title_ar
         - title_en
+      additionalProperties: false
     UpsertSkillRequest:
       type: object
       properties:
@@ -1963,9 +2315,13 @@ components:
             - string
             - 'null'
         age_band:
-          $ref: '#/components/schemas/SkillAgeBand'
+          anyOf:
+            - $ref: '#/components/schemas/SkillAgeBand'
+            - type: 'null'
         difficulty_level:
-          $ref: '#/components/schemas/SkillDifficulty'
+          anyOf:
+            - $ref: '#/components/schemas/SkillDifficulty'
+            - type: 'null'
         bkt_p_init:
           type: number
           minimum: 0
@@ -1991,6 +2347,7 @@ components:
         - code
         - title_ar
         - title_en
+      additionalProperties: false
     SetPrerequisitesRequest:
       type: object
       properties:
@@ -2009,8 +2366,10 @@ components:
             required:
               - prerequisite_skill_id
               - requirement_type
+            additionalProperties: false
       required:
         - prerequisites
+      additionalProperties: false
     UpsertLessonRequest:
       type: object
       properties:
@@ -2071,12 +2430,15 @@ components:
               - skill_id
               - role_in_lesson
               - weight
+            additionalProperties: false
       required:
         - domain_id
         - unit
         - code
         - title_ar
         - title_en
+      description: 'Lesson content_json/media authoring is not supported: sending content_json, media, lesson_media, contentJson or lessonMedia is refused with 400, never silently dropped.'
+      additionalProperties: false
     UpsertActivityRequest:
       type: object
       properties:
@@ -2097,14 +2459,18 @@ components:
         question_set:
           $ref: '#/components/schemas/QuestionSet'
         simulation_template:
-          type: string
+          type:
+            - string
+            - 'null'
           maxLength: 10
           description: Required when type = simulation
         variant_number:
           type: integer
           minimum: 1
         difficulty:
-          $ref: '#/components/schemas/ActivityDifficulty'
+          anyOf:
+            - $ref: '#/components/schemas/ActivityDifficulty'
+            - type: 'null'
         title_ar:
           type:
             - string
@@ -2122,7 +2488,8 @@ components:
         - skill_id
         - type
         - question_set
-      description: lesson_id may be null only when question_set is diagnostic or challenge.
+      description: lesson_id may be null only when question_set is diagnostic or challenge. A quiz/diagnostic/challenge activity must use a gradable type.
+      additionalProperties: false
     UpsertHintsRequest:
       type: object
       properties:
@@ -2144,8 +2511,10 @@ components:
               - hint_order
               - hint_text_ar
               - hint_text_en
+            additionalProperties: false
       required:
         - hints
+      additionalProperties: false
     UpsertMisconceptionRequest:
       type: object
       properties:
@@ -2166,6 +2535,7 @@ components:
         - code
         - description_ar
         - description_en
+      additionalProperties: false
     SetActivityMisconceptionsRequest:
       type: object
       properties:
@@ -2182,12 +2552,14 @@ components:
               trigger_ref:
                 type: string
                 maxLength: 100
-                description: Wrong option or action id
+                description: Wrong option/action id, bare or prefixed (option:/action:); normalised to the prefixed form, max 100 chars after normalisation
             required:
               - misconception_id
               - trigger_ref
+            additionalProperties: false
       required:
         - mappings
+      additionalProperties: false
     UpsertAchievementRequest:
       type: object
       properties:
@@ -2259,6 +2631,218 @@ components:
         - target_id
         - details_json
         - created_at
+    PatchDomainRequest:
+      type: object
+      properties:
+        code:
+          type: string
+          maxLength: 50
+        title_ar:
+          type: string
+        title_en:
+          type: string
+        order_index:
+          type: integer
+      additionalProperties: false
+      minProperties: 1
+    PatchCompetencyRequest:
+      type: object
+      properties:
+        domain_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        title_ar:
+          type: string
+        title_en:
+          type: string
+        order_index:
+          type: integer
+      additionalProperties: false
+      minProperties: 1
+    PatchSkillRequest:
+      type: object
+      properties:
+        competency_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        code:
+          type: string
+          maxLength: 20
+        title_ar:
+          type: string
+        title_en:
+          type: string
+        description_ar:
+          type:
+            - string
+            - 'null'
+        description_en:
+          type:
+            - string
+            - 'null'
+        age_band:
+          anyOf:
+            - $ref: '#/components/schemas/SkillAgeBand'
+            - type: 'null'
+        difficulty_level:
+          anyOf:
+            - $ref: '#/components/schemas/SkillDifficulty'
+            - type: 'null'
+        bkt_p_init:
+          type: number
+          minimum: 0
+          maximum: 1
+        bkt_p_learn:
+          type: number
+          minimum: 0
+          maximum: 1
+        bkt_p_guess:
+          type: number
+          minimum: 0
+          maximum: 1
+        bkt_p_slip:
+          type: number
+          minimum: 0
+          maximum: 1
+        is_mvp:
+          type: boolean
+        is_published:
+          type: boolean
+      additionalProperties: false
+      minProperties: 1
+    PatchLessonRequest:
+      type: object
+      properties:
+        domain_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        unit:
+          type: string
+          maxLength: 10
+        code:
+          type: string
+          maxLength: 20
+        title_ar:
+          type: string
+        title_en:
+          type: string
+        objectives_ar:
+          type:
+            - string
+            - 'null'
+        objectives_en:
+          type:
+            - string
+            - 'null'
+        content_ar:
+          type:
+            - string
+            - 'null'
+        content_en:
+          type:
+            - string
+            - 'null'
+        is_premium:
+          type: boolean
+        is_published:
+          type: boolean
+        order_index:
+          type: integer
+        skills:
+          type: array
+          items:
+            type: object
+            properties:
+              skill_id:
+                type: integer
+                format: int32
+                minimum: 1
+                example: 1
+              role_in_lesson:
+                $ref: '#/components/schemas/LessonSkillRole'
+              weight:
+                type: number
+                minimum: 0
+                maximum: 1
+            required:
+              - skill_id
+              - role_in_lesson
+              - weight
+            additionalProperties: false
+      description: 'Lesson content_json/media authoring is not supported: sending content_json, media, lesson_media, contentJson or lessonMedia is refused with 400, never silently dropped.'
+      additionalProperties: false
+      minProperties: 1
+    PatchActivityRequest:
+      type: object
+      properties:
+        lesson_id:
+          type:
+            - integer
+            - 'null'
+          format: int32
+          minimum: 1
+          example: 1
+        skill_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        type:
+          $ref: '#/components/schemas/ActivityType'
+        question_set:
+          $ref: '#/components/schemas/QuestionSet'
+        simulation_template:
+          type:
+            - string
+            - 'null'
+          maxLength: 10
+          description: Required when type = simulation
+        variant_number:
+          type: integer
+          minimum: 1
+        difficulty:
+          anyOf:
+            - $ref: '#/components/schemas/ActivityDifficulty'
+            - type: 'null'
+        title_ar:
+          type:
+            - string
+            - 'null'
+        title_en:
+          type:
+            - string
+            - 'null'
+        is_published:
+          type: boolean
+        payload_json:
+          type: object
+          additionalProperties: true
+      description: lesson_id may be null only when question_set is diagnostic or challenge. A quiz/diagnostic/challenge activity must use a gradable type.
+      additionalProperties: false
+      minProperties: 1
+    PatchMisconceptionRequest:
+      type: object
+      properties:
+        skill_id:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        code:
+          type: string
+          maxLength: 50
+        description_ar:
+          type: string
+        description_en:
+          type: string
+      additionalProperties: false
+      minProperties: 1
 paths:
   /health:
     get:
@@ -6780,6 +7364,81 @@ paths:
                 message: Resource not found
                 code: NOT_FOUND
   /admin/domains:
+    get:
+      tags:
+        - Admin
+      summary: List domains with competency/lesson counts
+      operationId: getAdminDomains
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      parameters:
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AdminDomain'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+                required:
+                  - success
+                  - data
+                  - meta
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
     post:
       tags:
         - Admin
@@ -6850,31 +7509,39 @@ paths:
                 success: false
                 message: Duplicate code
                 code: VALIDATION_ERROR
-  /admin/domains/{domainId}:
-    patch:
+  /admin/competencies:
+    get:
       tags:
         - Admin
-      summary: Update a domain
-      operationId: patchAdminDomainsByDomainId
+      summary: List competencies with skill counts
+      operationId: getAdminCompetencies
       description: 'Allowed roles: admin.'
       x-roles:
         - admin
       parameters:
         - name: domainId
-          in: path
-          required: true
-          description: Resource identifier
+          in: query
+          required: false
           schema:
             type: integer
             format: int32
             minimum: 1
             example: 1
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/UpsertDomainRequest'
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
       responses:
         '200':
           description: Success
@@ -6887,10 +7554,15 @@ paths:
                     type: boolean
                     const: true
                   data:
-                    $ref: '#/components/schemas/Domain'
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AdminCompetency'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
                 required:
                   - success
                   - data
+                  - meta
         '400':
           description: Validation error (code VALIDATION_ERROR)
           content:
@@ -6921,17 +7593,6 @@ paths:
                 success: false
                 message: Not allowed for this role or account status
                 code: FORBIDDEN
-        '404':
-          description: Resource not found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-              example:
-                success: false
-                message: Resource not found
-                code: NOT_FOUND
-  /admin/competencies:
     post:
       tags:
         - Admin
@@ -6992,7 +7653,330 @@ paths:
                 success: false
                 message: Not allowed for this role or account status
                 code: FORBIDDEN
+        '409':
+          description: A conflicting write is in progress; retry
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: A conflicting write is in progress; retry
+                code: VALIDATION_ERROR
+  /admin/domains/{domainId}:
+    get:
+      tags:
+        - Admin
+      summary: Get a domain with counts
+      operationId: getAdminDomainsByDomainId
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      parameters:
+        - name: domainId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/AdminDomain'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
+    patch:
+      tags:
+        - Admin
+      summary: Update a domain
+      operationId: patchAdminDomainsByDomainId
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      parameters:
+        - name: domainId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchDomainRequest'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/Domain'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
+        '409':
+          description: Duplicate code
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Duplicate code
+                code: VALIDATION_ERROR
+    delete:
+      tags:
+        - Admin
+      summary: Delete a domain
+      operationId: deleteAdminDomainsByDomainId
+      description: |-
+        Fails with 409 while competencies, skills, lessons or awarded student achievements still belong to it.
+
+        Allowed roles: admin.
+      x-roles:
+        - admin
+      parameters:
+        - name: domainId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '204':
+          description: Success
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
+        '409':
+          description: Domain is in use
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Domain is in use
+                code: VALIDATION_ERROR
   /admin/competencies/{competencyId}:
+    get:
+      tags:
+        - Admin
+      summary: Get a competency with skill count
+      operationId: getAdminCompetenciesByCompetencyId
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      parameters:
+        - name: competencyId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/AdminCompetency'
+                required:
+                  - success
+                  - data
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
     patch:
       tags:
         - Admin
@@ -7016,7 +8000,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/UpsertCompetencyRequest'
+              $ref: '#/components/schemas/PatchCompetencyRequest'
       responses:
         '200':
           description: Success
@@ -7073,6 +8057,90 @@ paths:
                 success: false
                 message: Resource not found
                 code: NOT_FOUND
+        '409':
+          description: A conflicting write is in progress; retry
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: A conflicting write is in progress; retry
+                code: VALIDATION_ERROR
+    delete:
+      tags:
+        - Admin
+      summary: Delete a competency
+      operationId: deleteAdminCompetenciesByCompetencyId
+      description: |-
+        Fails with 409 while skills still belong to it.
+
+        Allowed roles: admin.
+      x-roles:
+        - admin
+      parameters:
+        - name: competencyId
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 1
+      responses:
+        '204':
+          description: Success
+        '400':
+          description: Validation error (code VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Validation error (code VALIDATION_ERROR)
+                code: VALIDATION_ERROR
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Resource not found
+                code: NOT_FOUND
+        '409':
+          description: Competency is in use
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Competency is in use
+                code: VALIDATION_ERROR
   /admin/skills:
     get:
       tags:
@@ -7232,6 +8300,16 @@ paths:
                 success: false
                 message: Duplicate code
                 code: VALIDATION_ERROR
+        '422':
+          description: A new skill cannot be created published
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: A new skill cannot be created published
+                code: VALIDATION_ERROR
   /admin/skills/{skillId}:
     get:
       tags:
@@ -7330,7 +8408,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/UpsertSkillRequest'
+              $ref: '#/components/schemas/PatchSkillRequest'
       responses:
         '200':
           description: Success
@@ -7387,6 +8465,26 @@ paths:
                 success: false
                 message: Resource not found
                 code: NOT_FOUND
+        '409':
+          description: Published skills require this skill, or duplicate code
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Published skills require this skill, or duplicate code
+                code: VALIDATION_ERROR
+        '422':
+          description: Skill is not publishable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Skill is not publishable
+                code: VALIDATION_ERROR
     delete:
       tags:
         - Admin
@@ -7461,6 +8559,126 @@ paths:
                 success: false
                 message: Skill is in use
                 code: VALIDATION_ERROR
+  /admin/skills/graph:
+    get:
+      tags:
+        - Admin
+      summary: Every skill and prerequisite edge in one read, with layer order and any cycle found in the data
+      operationId: getAdminSkillsGraph
+      description: 'Allowed roles: admin.'
+      x-roles:
+        - admin
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: object
+                    properties:
+                      skills:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                              format: int32
+                              minimum: 1
+                              example: 1
+                            code:
+                              type: string
+                            title_en:
+                              type: string
+                            title_ar:
+                              type: string
+                            is_published:
+                              type: boolean
+                            competency_id:
+                              type: integer
+                              format: int32
+                              minimum: 1
+                              example: 1
+                          required:
+                            - id
+                            - code
+                            - title_en
+                            - title_ar
+                            - is_published
+                            - competency_id
+                      edges:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            skill_id:
+                              type: integer
+                              format: int32
+                              minimum: 1
+                              example: 1
+                            prerequisite_skill_id:
+                              type: integer
+                              format: int32
+                              minimum: 1
+                              example: 1
+                            requirement_type:
+                              type: string
+                          required:
+                            - skill_id
+                            - prerequisite_skill_id
+                            - requirement_type
+                      layers:
+                        type: array
+                        items:
+                          type: array
+                          items:
+                            type: integer
+                            format: int32
+                            minimum: 1
+                            example: 1
+                      cycle:
+                        type:
+                          - array
+                          - 'null'
+                        items:
+                          type: integer
+                          format: int32
+                          minimum: 1
+                          example: 1
+                    required:
+                      - skills
+                      - edges
+                      - layers
+                      - cycle
+                required:
+                  - success
+                  - data
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Missing or invalid access token
+                code: UNAUTHORIZED
+        '403':
+          description: Not allowed for this role or account status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Not allowed for this role or account status
+                code: FORBIDDEN
   /admin/skills/{skillId}/prerequisites:
     put:
       tags:
@@ -7544,6 +8762,16 @@ paths:
                 success: false
                 message: Resource not found
                 code: NOT_FOUND
+        '409':
+          description: Change would strand a published skill
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Change would strand a published skill
+                code: VALIDATION_ERROR
         '422':
           description: PREREQUISITE_CYCLE
           content:
@@ -7713,11 +8941,21 @@ paths:
                 success: false
                 message: Duplicate code
                 code: VALIDATION_ERROR
+        '422':
+          description: 'LESSON_NOT_PUBLISHABLE: create unpublished first'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: 'LESSON_NOT_PUBLISHABLE: create unpublished first'
+                code: LESSON_NOT_PUBLISHABLE
   /admin/lessons/{lessonId}:
     get:
       tags:
         - Admin
-      summary: Get a lesson
+      summary: Get a lesson with content, media, activity counts and publish problems
       operationId: getAdminLessonsByLessonId
       description: 'Allowed roles: admin.'
       x-roles:
@@ -7744,7 +8982,7 @@ paths:
                     type: boolean
                     const: true
                   data:
-                    $ref: '#/components/schemas/Lesson'
+                    $ref: '#/components/schemas/AdminLessonDetail'
                 required:
                   - success
                   - data
@@ -7811,7 +9049,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/UpsertLessonRequest'
+              $ref: '#/components/schemas/PatchLessonRequest'
       responses:
         '200':
           description: Success
@@ -7868,6 +9106,26 @@ paths:
                 success: false
                 message: Resource not found
                 code: NOT_FOUND
+        '409':
+          description: Change would break the published lesson or strand a published skill, or duplicate code
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Change would break the published lesson or strand a published skill, or duplicate code
+                code: VALIDATION_ERROR
+        '422':
+          description: LESSON_NOT_PUBLISHABLE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: LESSON_NOT_PUBLISHABLE
+                code: LESSON_NOT_PUBLISHABLE
     delete:
       tags:
         - Admin
@@ -7929,6 +9187,16 @@ paths:
                 success: false
                 message: Resource not found
                 code: NOT_FOUND
+        '409':
+          description: Lesson is in use, deleting it would strand a published skill, or a conflicting write is in progress
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Lesson is in use, deleting it would strand a published skill, or a conflicting write is in progress
+                code: VALIDATION_ERROR
   /admin/lessons/{lessonId}/publish:
     post:
       tags:
@@ -8004,6 +9272,16 @@ paths:
                 success: false
                 message: Resource not found
                 code: NOT_FOUND
+        '409':
+          description: Publishing would strand a published skill, or a conflicting write is in progress
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Publishing would strand a published skill, or a conflicting write is in progress
+                code: VALIDATION_ERROR
         '422':
           description: LESSON_NOT_PUBLISHABLE (missing content, quiz or practical activity)
           content:
@@ -8089,6 +9367,16 @@ paths:
                 success: false
                 message: Resource not found
                 code: NOT_FOUND
+        '409':
+          description: Unpublishing would strand a published skill
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Unpublishing would strand a published skill
+                code: VALIDATION_ERROR
   /admin/activities:
     get:
       tags:
@@ -8120,6 +9408,11 @@ paths:
           required: false
           schema:
             $ref: '#/components/schemas/QuestionSet'
+        - name: published
+          in: query
+          required: false
+          schema:
+            type: boolean
         - name: page
           in: query
           required: false
@@ -8212,7 +9505,7 @@ paths:
                     type: boolean
                     const: true
                   data:
-                    $ref: '#/components/schemas/Activity'
+                    $ref: '#/components/schemas/AdminActivity'
                 required:
                   - success
                   - data
@@ -8246,21 +9539,31 @@ paths:
                 success: false
                 message: Not allowed for this role or account status
                 code: FORBIDDEN
-        '422':
-          description: Violates activity rules (simulation_template, lesson_id)
+        '409':
+          description: Change would break a published lesson or strand a published skill
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Violates activity rules (simulation_template, lesson_id)
+                message: Change would break a published lesson or strand a published skill
+                code: VALIDATION_ERROR
+        '422':
+          description: Violates activity rules (simulation_template, lesson_id, gradable quiz type, publishable payload)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Violates activity rules (simulation_template, lesson_id, gradable quiz type, publishable payload)
                 code: VALIDATION_ERROR
   /admin/activities/{activityId}:
     get:
       tags:
         - Admin
-      summary: Get an activity
+      summary: Get an activity with hints and misconception mappings
       operationId: getAdminActivitiesByActivityId
       description: 'Allowed roles: admin.'
       x-roles:
@@ -8287,7 +9590,7 @@ paths:
                     type: boolean
                     const: true
                   data:
-                    $ref: '#/components/schemas/Activity'
+                    $ref: '#/components/schemas/AdminActivity'
                 required:
                   - success
                   - data
@@ -8354,7 +9657,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/UpsertActivityRequest'
+              $ref: '#/components/schemas/PatchActivityRequest'
       responses:
         '200':
           description: Success
@@ -8367,7 +9670,7 @@ paths:
                     type: boolean
                     const: true
                   data:
-                    $ref: '#/components/schemas/Activity'
+                    $ref: '#/components/schemas/AdminActivity'
                 required:
                   - success
                   - data
@@ -8411,6 +9714,26 @@ paths:
                 success: false
                 message: Resource not found
                 code: NOT_FOUND
+        '409':
+          description: Change would break a published lesson, strand a published skill, or change an attempted activity
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Change would break a published lesson, strand a published skill, or change an attempted activity
+                code: VALIDATION_ERROR
+        '422':
+          description: Activity is not publishable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Activity is not publishable
+                code: VALIDATION_ERROR
     delete:
       tags:
         - Admin
@@ -8472,6 +9795,16 @@ paths:
                 success: false
                 message: Resource not found
                 code: NOT_FOUND
+        '409':
+          description: Activity is in use, deleting it would break a published lesson or strand a published skill, or a conflicting write is in progress
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Activity is in use, deleting it would break a published lesson or strand a published skill, or a conflicting write is in progress
+                code: VALIDATION_ERROR
   /admin/activities/{activityId}/hints:
     put:
       tags:
@@ -8555,16 +9888,26 @@ paths:
                 success: false
                 message: Resource not found
                 code: NOT_FOUND
-        '422':
-          description: Hints are not allowed for diagnostic, challenge or quiz activities
+        '409':
+          description: A hint with student usage cannot be removed
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 success: false
-                message: Hints are not allowed for diagnostic, challenge or quiz activities
+                message: A hint with student usage cannot be removed
                 code: VALIDATION_ERROR
+        '422':
+          description: 'HINTS_NOT_ALLOWED: hints are not allowed for diagnostic, challenge or quiz activities'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: 'HINTS_NOT_ALLOWED: hints are not allowed for diagnostic, challenge or quiz activities'
+                code: HINTS_NOT_ALLOWED
   /admin/activities/{activityId}/misconceptions:
     put:
       tags:
@@ -8604,7 +9947,7 @@ paths:
                   data:
                     type: array
                     items:
-                      $ref: '#/components/schemas/Misconception'
+                      $ref: '#/components/schemas/MisconceptionMapping'
                 required:
                   - success
                   - data
@@ -8648,6 +9991,26 @@ paths:
                 success: false
                 message: Resource not found
                 code: NOT_FOUND
+        '409':
+          description: A conflicting write is in progress; retry
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: A conflicting write is in progress; retry
+                code: VALIDATION_ERROR
+        '422':
+          description: trigger_ref is invalid, is the correct answer, or is too long after normalisation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: trigger_ref is invalid, is the correct answer, or is too long after normalisation
+                code: VALIDATION_ERROR
   /admin/misconceptions:
     get:
       tags:
@@ -8826,7 +10189,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/UpsertMisconceptionRequest'
+              $ref: '#/components/schemas/PatchMisconceptionRequest'
       responses:
         '200':
           description: Success
@@ -8883,6 +10246,16 @@ paths:
                 success: false
                 message: Resource not found
                 code: NOT_FOUND
+        '409':
+          description: Misconception in use cannot move skill
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Misconception in use cannot move skill
+                code: VALIDATION_ERROR
     delete:
       tags:
         - Admin
@@ -8944,6 +10317,16 @@ paths:
                 success: false
                 message: Resource not found
                 code: NOT_FOUND
+        '409':
+          description: Misconception is in use
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                success: false
+                message: Misconception is in use
+                code: VALIDATION_ERROR
   /admin/achievements:
     post:
       tags:
