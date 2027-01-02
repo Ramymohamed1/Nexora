@@ -97,10 +97,10 @@ export const compactKey = (k: string): string => k.normalize("NFKC").toLowerCase
 // A key that judges ("safe_components", "wrong_causes") and names this activity's own items is an
 // answer key whatever noun it uses. "safe_mode": true and message text are not.
 const JUDGEMENT = /correct|answer|solution|expected|rubric|grading|right|safe|true|false|valid|best|accepted|optimal|winn|hidden|planted|(?<!de)fault|culprit|rootcause|wrong|distract|rationale|justif/;
-const GRADE_KEY = /^(?:max)?(?:scores?|points?|pts|marks?|grades?|weights?|weighting|credit|fraction)(?:value|awarded)?$/;
+const GRADE_KEY = /^(?:max)?(?:scores?|points?|pts|marks?|grades?|weights?|weighting|credit|fraction|penalty|penalties)(?:value|awarded|delta|if[a-z]*)?$/;
 
 export const isNegativeJudgement = (name: string): boolean =>
-  /wrong|incorrect|distract|false|notcorrect|notright|nothidden|unsafe|invalid/.test(compactKey(name));
+  /wrong|incorrect|distract|false|unsafe|invalid|^(?:is|has)?(?:not|non|no)(?:correct|right|safe|true|valid|best|accepted|optimal|winn|hidden|planted|fault)/.test(compactKey(name));
 
 /** Every item id in a depth-checked payload, JSON-encoded parts included. */
 export function itemIds(payload: unknown): Set<string> {
@@ -125,27 +125,48 @@ export function itemIds(payload: unknown): Set<string> {
   return ids;
 }
 
-/** The item ids a value consists of ("a b", ["a"], {a: true}); empty when it is anything else. */
-export function namedItems(value: unknown, ids: ReadonlySet<string>): string[] {
+/**
+ * The item ids a value consists of, however wrapped ("a b", ["a"], [{id: "a"}], {ids: ["a"]},
+ * {a: 1}, JSON text); empty when anything else is in it.
+ */
+export function namedItems(value: unknown, ids: ReadonlySet<string>, depth = 0): string[] {
+  if (depth > MAX_PAYLOAD_DEPTH) return [];
+  // A bare number is a setting; inside a list or an id reference it can name an item.
+  const inner = (v: unknown): string[] =>
+    typeof v === "number" ? (ids.has(String(v)) ? [String(v)] : []) : namedItems(v, ids, depth + 1);
+  const all = (lists: string[][]): string[] => (lists.every((list) => list.length > 0) ? lists.flat() : []);
   if (typeof value === "string") {
+    if (/^\s*[[{"]/.test(value)) {
+      try {
+        return namedItems(JSON.parse(value.trim()), ids, depth + 1);
+      } catch {
+        // not JSON: read it as words
+      }
+    }
     const words = value.split(/[\s,;|>\/+&()\[\].]+/).filter((word) => word && word !== "and" && word !== "or");
     return words.every((word) => ids.has(word)) ? words : [];
   }
-  if (Array.isArray(value)) {
-    const found = value.map((v) => (typeof v === "number" ? (ids.has(String(v)) ? [String(v)] : []) : namedItems(v, ids)));
-    return found.every((list) => list.length > 0) ? found.flat() : [];
-  }
+  if (Array.isArray(value)) return all(value.map(inner));
   if (value && typeof value === "object") {
     const entries = Object.entries(value);
-    return entries.every(([key, on]) => ids.has(key) && typeof on === "boolean") ? entries.filter(([, on]) => on).map(([key]) => key) : [];
+    const isSwitch = (on: unknown) => typeof on !== "object" && /^(?:true|false|yes|no|0|1)$/i.test(String(on));
+    if (entries.every(([key, on]) => ids.has(key) && isSwitch(on)))
+      return entries.filter(([, on]) => /^(?:true|yes|1)$/i.test(String(on))).map(([key]) => key);
+    const found = all(entries.map(([key, v]) => (key !== "id" && typeof v === "number" ? [] : inner(v))));
+    // In {id: "a", note: "b"} the id is the reference; the other fields only describe it.
+    return found.length && "id" in value ? inner((value as { id: unknown }).id) : found;
   }
   return [];
 }
 
+// Booleans whose names only look like verdicts ("justify", "validation_required", "safety_critical").
+const NOT_A_VERDICT = /justify|justified|validat|safety|copyright|bright|upright/;
+
 /** A boolean verdict on an item, or a judging key whose value names items. */
 export function isItemJudgement(key: string, value: unknown, holder: object, ids: ReadonlySet<string>): boolean {
   if (!JUDGEMENT.test(compactKey(key))) return false;
-  return typeof value === "boolean" ? "id" in holder : namedItems(value, ids).length > 0;
+  if (typeof value === "boolean") return "id" in holder && !NOT_A_VERDICT.test(compactKey(key));
+  return namedItems(value, ids).length > 0;
 }
 
 const HIDDEN_TOKENS = new Set([
